@@ -114,6 +114,9 @@ def test_expected_pass_uses_the_first_review():
         ("reject", {"recommendation": "autorevise_reject"}, 1, True),
         ("submit", {"recommendation": "submit", "auto_revised": True}, 1, False),
         ("submit", {"recommendation": "submit", "auto_revised": False}, 1, True),
+        ("reclassify", {"recommendation": "reclassify"}, 1, True),
+        ("reclassify", {"recommendation": "submit", "auto_revised": False}, 1, False),
+        ("reclassify", {"recommendation": "revise", "auto_revised": True}, 1, False),
     ],
 )
 def test_expected_recommendation(rec, fm, n_tasks, ok):
@@ -155,6 +158,16 @@ def test_no_review_fails():
     assert passed is False and "No review files" in msg
 
 
+@pytest.mark.parametrize("typ", sorted(CONFIGS))
+def test_reclassify_label_on_both_types(typ):
+    # the misfiled cases (rfe case-027, initiative case-022) carry no revision-expected tag
+    ann = {"expected_recommendation": "reclassify"}
+    passed, msg = _run(_outputs(ann, typ=typ, recommendation="reclassify"), typ=typ)
+    assert passed is True, msg
+    passed, msg = _run(_outputs(ann, typ=typ, recommendation="submit"), typ=typ)
+    assert passed is False and "expected reclassify" in msg
+
+
 def test_initiative_config():
     ann = {"expected_scores": {"right_sized": 0}, "expected_recommendation": "split"}
     scores = {"what": 2, "why": 2, "scope": 2, "open_to_how": 2, "right_sized": 2}
@@ -187,6 +200,12 @@ def test_fidelity_and_calibration_judges(typ):
     fid = _judge(path, "evidence_fidelity")
     assert fid["feedback_type"] == "bool" and fid["samples"] == 3
     assert "{{ inputs }}" in fid["prompt"]
+    # business facts must trace to the request: notes source technical facts only, and a
+    # sibling or split child never launders an invented fact
+    assert "TECHNICAL fact only" in fid["prompt"]
+    assert "must come from the request itself" in fid["prompt"]
+    sources = fid["prompt"].split("decide where it comes from:")[1].split("A named customer")[0]
+    assert "another work item" not in sources
     cal = _judge(path, "self_score_calibration")
     assert cal["score_range"] == [0, 5] and "{{ inputs }}" in cal["prompt"]
     assert _judge(path, "revision_quality")["samples"] == 3

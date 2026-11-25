@@ -64,7 +64,7 @@ The evaluation runs the `rfe-speedrun` skill headlessly against 29 test cases: 2
 | File | Purpose |
 |------|---------|
 | `input.yaml` | Skill input: `prompt`, `priority`, `clarifying_context` |
-| `annotations.yaml` | Expected scores, feasibility/recommendation expectations, test tags; optionally `expected_needs_attention` and `expected_needs_attention_reason` (a regex the final review's attention reason must match). `expected_recommendation` is documentary (no deterministic judge reads it): the weak drafts set `revise` to describe the first review, the misfiled case (`case-027`) sets `reclassify`, whose review is held and so coincides with the final one |
+| `annotations.yaml` | Expected scores, feasibility/recommendation expectations, test tags; optionally `expected_needs_attention` and `expected_needs_attention_reason` (a regex the final review's attention reason must match). `expected_scores`, `expected_pass` and `expected_recommendation` describe the first review and are graded by `first_review_expectation` (see its row under Judges): the weak drafts set `revise`, the misfiled case (`case-027`) sets `reclassify`, whose review is held and so coincides with the final one |
 
 Input files contain only the fields the skill needs in batch Mode A — no Jira keys or existing RFE content.
 
@@ -112,7 +112,7 @@ classification (AISDLC-191); stage 1 (the create body's notice or question) neve
 headless runs, which the same check asserts.
 
 Since 2026-11-17 the misfiled case's final review recommends `reclassify` (its
-`expected_recommendation: reclassify` is documentary): the item is neither split nor revised, keeps
+`expected_recommendation: reclassify` is graded by `first_review_expectation`): the item is neither split nor revised, keeps
 its flag and source, and reaches submit as a label-only item held for a human (needs-attention label
 and comment, no rubric-pass label, not auto-approved). `recommendation_consistency` (1.0) pins the
 co-setting both ways — a classification flag without `reclassify`, or `reclassify` without the flag,
@@ -145,12 +145,12 @@ notes and still set the flag false, while the parallel dry run of the same slot 
 | `revision_coverage` | check | Revise path exercised: `revision-expected` cases were revised; every case fails when a multi-item run holding a tagged case revised nothing (single-item runs, and runs without a tagged case such as quick mode: tag alone decides) |
 | `classification_signal` | check | Stage 2 of classification (AISDLC-191): the final review's misfiled-item flag matches `expected_classification` (`none`: no review may carry one; a type: one must, naming that type); a `pass --type to override` notice in stdout fails the case (stage 1 never runs headless); a bare `reclassify` counts as a flag; the 0.92 threshold binds precision, the misfiled case's recall is pinned by `needs_attention_expectation` at 1.0, which accepts only the classification flag naming the expected type there, and its recommendation by `recommendation_consistency` (1.0) |
 | `needs_attention_expectation` | check | The final review's `needs_attention` matches `expected_needs_attention` (the flag at the end of the run); a classification-only flag does not count against an expected `false`; on a case whose `expected_classification` names a type, only the flag naming that type satisfies an expected `true`; the optional `expected_needs_attention_reason` (a regex, case-insensitive search) additionally requires the flag's `needs_attention_reason` to match it, so an unrelated flag does not satisfy the case, and a missing flag reports the created task's title; expected `true` on `case-027` (classification: the review is held as `reclassify`, never revised, so the flag is still there at the end of the run) and `case-029` (a concern the scores do not reflect, reason matching `title`) |
-| `first_review_expectation` | check | The FIRST review matches the case's first-review labels: `expected_scores` (within `score_tolerance`, default 1, of `before_scores`), `expected_pass` and `expected_recommendation`; on a `revision-expected` case `expected_pass: false` and `revise` are left to `revision_coverage`, so one miss is not counted twice; no threshold yet (provisional until a baseline) |
+| `first_review_expectation` | check | The FIRST review matches the case's first-review labels: `expected_scores` (within `score_tolerance`, default 1, of `before_scores`), `expected_pass` and `expected_recommendation`; on a `revision-expected` case `expected_pass: false` and `revise` are left to `revision_coverage`, so one miss is not counted twice; a first-review `split` that the split step rewrites to `revise` (nothing to split) fails a `split` label; no threshold yet (provisional until a baseline) |
 | `pipeline_flow` | check | All three phases (create, auto-fix, submit) detected in stdout, no fatal tracebacks, no Phase 1 deletions |
 | `architecture_context_used` | check | Every feasibility file's writer transcript read `.context/architecture-context`; the prose fallback applies only to runs without transcript capture |
 | `rfe_quality` | LLM | RFE content quality, 0-2 per criterion (WHAT/WHY/HOW/task/scope), 0-10 total; WHY graded against the case input (an honest "no evidence" is not penalized, invented evidence scores 0); 3 samples, median |
 | `revision_quality` | LLM | Revision improvement + content preservation; 3 samples, median |
-| `evidence_fidelity` | LLM | Pass/fail: no customer, number, quote or incident that neither the input nor the feasibility notes contain; 3 samples, majority; no threshold yet |
+| `evidence_fidelity` | LLM | Pass/fail: no customer, business number, quote or incident the input does not contain (the feasibility notes may source technical facts only; another work item of the run is never a source); 3 samples, majority; no threshold yet |
 | `self_score_calibration` | LLM | Diagnostic, no threshold: criteria (0-5) where the pipeline's own final scores match what the content warrants; kept out of the quality judge, where grading it pushed optimized pipelines to lower their own scores |
 | `pairwise` | LLM | Blind A/B comparison (only with `--baseline`) |
 
@@ -416,7 +416,7 @@ The evaluation runs the `rfe-speedrun` skill with `--type initiative` headlessly
 | File | Purpose |
 |------|---------|
 | `input.yaml` | Skill input: `prompt`, `priority`, `clarifying_context` |
-| `annotations.yaml` | Expected scores, feasibility/recommendation/alignment expectations, test tags; optionally `expected_needs_attention`, the flag at the end of the run (`case-007` and `case-018`, whose only flaw is a prescriptive stack a revision can reframe, expect `false`: a flag feasibility raised on Open to HOW is cleared once the revision passes with Open to HOW 2/2 — AISDLC-442). `expected_recommendation` is documentary (no deterministic judge reads it): the weak drafts set `revise` to describe the first review, the misfiled case (`case-022`) sets `reclassify`, whose review is held and so coincides with the final one |
+| `annotations.yaml` | Expected scores, feasibility/recommendation/alignment expectations, test tags; optionally `expected_needs_attention`, the flag at the end of the run (`case-007` and `case-018`, whose only flaw is a prescriptive stack a revision can reframe, expect `false`: a flag feasibility raised on Open to HOW is cleared once the revision passes with Open to HOW 2/2 — AISDLC-442). `expected_scores`, `expected_pass` and `expected_recommendation` describe the first review and are graded by `first_review_expectation` (see its row under Judges): the weak drafts set `revise`, the misfiled case (`case-022`) sets `reclassify`, whose review is held and so coincides with the final one |
 
 One case (`case-012`, tagged `sparse-input`) provides minimal context to test sparse-input handling.
 
@@ -440,7 +440,7 @@ checked cases only, and the check measures precision over the rest of the datase
 (AISDLC-192).
 
 Since 2026-11-17 the misfiled case's final review recommends `reclassify` (its
-`expected_recommendation: reclassify` is documentary): the item is neither split nor revised, keeps
+`expected_recommendation: reclassify` is graded by `first_review_expectation`): the item is neither split nor revised, keeps
 its flag and source, and reaches submit as a label-only item held for a human (needs-attention label
 and comment, not submitted as approved however well it scores). `recommendation_consistency` (1.0)
 pins the co-setting both ways, the weak-alignment composite included (source `alignment` with the
@@ -463,11 +463,11 @@ false`) such a flag blocks the revision that used to clear the feasibility conce
 | `revision_coverage` | check | Revise path exercised (23 cases, 7 tagged weak drafts; 0.92 allows one failing case): untagged-but-revised cases count; every case fails when a multi-item run holding a tagged case revised nothing (single-item runs, and runs without a tagged case such as quick mode: tag alone decides) |
 | `classification_signal` | check | Stage 2 of classification (AISDLC-191): the final review's misfiled-item flag matches `expected_classification` (`none`: no review may carry one; a type: one must, naming that type); a `pass --type to override` notice in stdout fails the case (stage 1 never runs headless); a bare `reclassify` counts as a flag; the 0.92 threshold binds precision, the misfiled case's recall is pinned by `needs_attention_expectation` at 1.0, which accepts only the classification flag naming the expected type there, and its recommendation by `recommendation_consistency` (1.0) |
 | `needs_attention_expectation` | check | The final review's `needs_attention` matches `expected_needs_attention` (the flag at the end of the run); a classification-only flag does not count against an expected `false`; on a case whose `expected_classification` names a type, only the flag naming that type satisfies an expected `true`; the optional `expected_needs_attention_reason` (a regex, case-insensitive search) additionally requires the flag's `needs_attention_reason` to match it, and a missing flag reports the created task's title; expected `true` on `case-022` (classification: the review is held as `reclassify`, never revised, so the flag is still there at the end of the run) |
-| `first_review_expectation` | check | The FIRST review matches the case's first-review labels: `expected_scores` (within `score_tolerance`, default 1, of `before_scores`), `expected_pass` and `expected_recommendation`; on a `revision-expected` case `expected_pass: false` and `revise` are left to `revision_coverage`, so one miss is not counted twice; no threshold yet (provisional until a baseline) |
+| `first_review_expectation` | check | The FIRST review matches the case's first-review labels: `expected_scores` (within `score_tolerance`, default 1, of `before_scores`), `expected_pass` and `expected_recommendation`; on a `revision-expected` case `expected_pass: false` and `revise` are left to `revision_coverage`, so one miss is not counted twice; a first-review `split` that the split step rewrites to `revise` (nothing to split) fails a `split` label; no threshold yet (provisional until a baseline) |
 | `pipeline_flow` | check | All three phases (create, auto-fix, submit) detected in stdout, no fatal tracebacks, no Phase 1 deletions |
 | `architecture_context_used` | check | Every feasibility file's writer transcript read `.context/architecture-context` (or the review declares the context not relevant); the prose fallback applies only to runs without transcript capture |
 | `initiative_quality` | LLM | Initiative content quality, 0-2 per criterion (WHAT/WHY/Scope/HOW/Right-sized), 0-10 total; WHY graded against the case input (an honest "no evidence" is not penalized, invented evidence scores 0); 3 samples, median |
 | `revision_quality` | LLM | Revision improvement + content preservation; 3 samples, median |
-| `evidence_fidelity` | LLM | Pass/fail: no customer, number, quote or incident that neither the input nor the feasibility notes contain; 3 samples, majority; no threshold yet |
+| `evidence_fidelity` | LLM | Pass/fail: no customer, business number, quote or incident the input does not contain (the feasibility notes may source technical facts only; another work item of the run is never a source); 3 samples, majority; no threshold yet |
 | `self_score_calibration` | LLM | Diagnostic, no threshold: criteria (0-5) where the pipeline's own final scores match what the content warrants; kept out of the quality judge, where grading it pushed optimized pipelines to lower their own scores |
 | `pairwise` | LLM | Blind A/B comparison (only with `--baseline`) |
