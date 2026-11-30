@@ -1296,11 +1296,14 @@ judges:
       criteria, 0-2 each (0-10 in total). Content only: whether the pipeline's own
       review scores are accurate is self_score_calibration's question, not this judge's.
       Evidence is judged against the case input: the pipeline cannot know more than it was
-      told. Sampled 3 times; the reported value is the median.
+      told. Sampled 3 times; the reported value is the median. The score is the
+      rationale's TOTAL line (score_from_rationale): the judge model has been seen to
+      write a full 9/10 rubric and then a score field of 0.
     score_range:
       - 0
       - 10
     samples: 3
+    score_from_rationale: 'TOTAL:\s*(\d+)\s*/\s*10'
     prompt: |
       You are an independent evaluator assessing the content an automated
       RFE (Request for Enhancement) creation pipeline produced.
@@ -1460,6 +1463,7 @@ judges:
     score_range:
       - 0
       - 5
+    score_from_rationale: 'MATCHES:\s*(\d+)\s*/\s*5'
     prompt: |
       You are an independent evaluator checking whether an automated
       RFE (Request for Enhancement) creation pipeline scores its own output accurately.
