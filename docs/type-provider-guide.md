@@ -94,7 +94,10 @@ Rules that are easy to trip:
 
 - **Context-source args are plain words.** Each `pipeline.context_sources[].args` item must
   match `^(?!.*\.\.)[A-Za-z0-9._:/@=+-]+$`: no whitespace, quotes, shell metacharacters, braces
-  or `..`. A descriptor whose args do not fit fails `validate_types.py`. The fetch for an
+  or `..`. A descriptor whose args do not fit fails `validate_types.py`. Before the
+  react-shopping-cart type the schema took any string, so this is a breaking change for an
+  out-of-tree descriptor written against the looser schema; reword such args into plain words
+  (the fetch script takes each as one argv entry, so quoting never helped). The fetch for an
   application's own architecture docs is `--repo <url> --path <dir> --dest .context/<dir>`, and
   omitting `context_sources` keeps the rubric bootstrap plus the default RHOAI fetch.
 - **The eval config is generated.** Never edit `eval.config` by hand: the shared structure and
