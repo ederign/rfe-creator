@@ -180,9 +180,10 @@ Enumeration and the CLI. `TypeRegistry.families()` lists the family names, `memb
 member names in `names()` order, `family(name)` the raw family `Descriptor` (`abstract` true,
 `binding()` raises) and `canonical(name)` the concrete name behind a name — the name itself for a
 type, the sole member for a single-member family, a `KeyError` for a family with two or more
-members or none (`try_canonical(name)` is the same answer or `None`, the readers' tolerant
-compare). On a member `Descriptor.family` is the family `Descriptor`, `own` the raw file
-mapping and `extends` the family name (`None`, `data` and `None` on any other descriptor); `names()`,
+members or none. A stored `type:` — an artifact's, a run report's, `tmp/pipeline-state.yaml`'s —
+is never canonicalised: the readers compare it with the concrete name as written (AISDLC-856). On
+a member `Descriptor.family` is the family `Descriptor`, `own` the raw file mapping and `extends`
+the family name (`None`, `data` and `None` on any other descriptor); `names()`,
 `get()`, iteration, `len`, `in`, `bindings()`, `detect()` and `candidates()` see concrete types only.
 `python3 scripts/type_registry.py families` prints `<family>: <member> <member>` (`--json` a
 mapping), `show <family>` the family file as written, `show <member>` the merged data, `canonical
@@ -192,16 +193,20 @@ everywhere a type NAME crosses a boundary — the `get`, `binding`,
 `launch-vars` (one `# <family>: a type family; answered by its sole member <member>` line on
 stderr) and `canonical` CLI commands; every script's `--type` (the
 argparse converter `type_registry.type_arg`, used beside the registered `choices`, and
-`parse_type_arg` for the gates that parse by hand); `resolve` (rungs 1, 2 and 3 — the printed
-`TYPE RESOLVED:` line names the member, nothing else is printed); `validate_types.py --verify
+`parse_type_arg` for the gates that parse by hand); `resolve` (rungs 1 and 2 — the printed
+`TYPE RESOLVED:` line names the member, nothing else is printed; a frontmatter `type:` is a stored
+value and must be a concrete name, AISDLC-856); `validate_types.py --verify
 --type <family>`; `generate_eval_config.py --type <family>`; a workspace `bindings.<family>` key
 (two spellings of one type in that block are a conflict, not a merge); `bootstrap.sh --type
-<family>` (through the registry, and through the shipped root when there is no Python yet); and the
-readers of a stored type name — an artifact's `type:` (`frontmatter.py`, the `artifact_utils`
-routers and the rename's declared-type check, `--schema-type <family>-<kind>` too), a run report's
-`type:` (`bootstrap_snapshot.py`) and `tmp/pipeline-state.yaml` — which compare canonical names and
-never rewrite the artifact or the report (the state file is canonicalised in memory and carries the
-concrete name from its next save). A family with two or more members is a SCOPE for `resolve`
+<family>` (through the registry, and through the shipped root when there is no Python yet); and
+`frontmatter.py --schema-type <family>-<kind>` / `schema <family>-<kind>`. The readers of a stored
+type name — an artifact's `type:` (`frontmatter.py`, the `artifact_utils` routers and the rename's
+declared-type check, `resolve --artifact`), a run report's `type:` (`bootstrap_snapshot.py`),
+`tmp/pipeline-state.yaml` (`pipeline_state.py`, `submit.py`) and `verify_phase.py`'s review stamp —
+compare the stored name with the concrete name as written: a stored family name is refused,
+reported or routed like any other foreign name (AISDLC-856; the results repository's pre-split
+Initiative runs were rewritten to the member's name first). A family with two or more members is a
+SCOPE for `resolve`
 (AISDLC-853): the run is narrowed to its members and a `--project <KEY>`, a key in a member's
 project, a `--parent` or batch `parent_key` in a member's parent-key family, or a `--jql` `project`
 clause picks the member — nothing deciding is the ambiguous verdict (exit 3; interactively the
@@ -211,8 +216,8 @@ there). Every other boundary still needs one concrete type: the `canonical()` pa
 `binding` / `launch-vars`, the `canonical` CLI, `validate_types.py --verify --type` — refuse it
 naming the members; the argparse converter (`type_arg` beside the registered `choices`, every
 script's `--type`), `bootstrap.sh --type`, `generate_eval_config.py --type` and a workspace
-`bindings.<family>` key answer with the registered list; the stored-name readers (`try_canonical`)
-answer None, so a stored family name is reported against the expected member. The Python `get()`,
+`bindings.<family>` key answer with the registered list; the stored-name readers compare as written,
+so a stored family name is reported against the expected member. The Python `get()`,
 `names()`, `in`, iteration, `bindings()`, `detect()` and `candidates()` see concrete types only,
 and every import-time table (the artifact schemas, the poll phases, the snapshot and Jira write
 tables) is keyed by concrete name, which is why a family is kept out of `names()` rather than
@@ -223,7 +228,9 @@ resolved type in the writers and the report), never a family's. The shipped tree
 `initiative-rhaistrat` (`types/initiative-rhaistrat/type.yaml`, the RHAISTRAT binding): `--type
 initiative` resolves to `initiative-rhaistrat` through this alias, so every `--type initiative`
 spelling keeps working, and the member is the name `list`, the `TYPE RESOLVED:` line, new artifacts
-and run reports carry.
+and run reports carry. The family name is a `--type`, batch `type:`, `--schema-type`, workspace
+`bindings:` and `DATA_REPO_TYPES` spelling only: no artifact, run report or state file carries it,
+and no reader accepts it there.
 
 The classification digest (`type_registry.py classification`) renders a member's merged block
 under its FAMILY's name while it is the family's sole member, so the create step's `Type:` line
@@ -239,41 +246,106 @@ under another is a project misfile, not a type misfile, and is not a reclassify.
 compares a member's own signals, with the family a participant under its own name, so siblings
 are not reported for what they inherit.
 
-**Second-member checklist.** Three decisions in this registry assume the Initiative family has one
-member; a second member revisits them rather than inheriting them. The eval identity is the
-family's (`generate_eval_config.eval_stem`): two members would share the run name
-`<family>-speedrun`, the judge key `<family>_quality` and the MLflow experiment, so the generator
-needs a per-member identity decision first. The classification digest renders the sole member under
-the family's name: with two members each renders under its own with a `Label:` (declare
-`display.entity` on the member — `Red Hat AI Initiative` for the shipped one — or the label is
-`<entity> (<project>)`), and the create step's `Type:` line and the review's misfiled-item
-sentence name a member. The four prefixes the shipped member inherits
-— `pipeline.{poll_prefix,state_prefix}` and `snapshot.{prefix,report_prefix}`, all `initiative-` —
-must be owned by a second member (the cross-type rules keep them unique), while the shipped member
-keeps its inherited `initiative-run-` / `initiative-snapshot-` values: changing them orphans every
-run report and snapshot already under `initiative-rhaistrat/` in the results repository. Two more
-facts to know: the interactive poll files are already per member, `tmp/<member>-poll-*`
+**Second member: the test fixture, and the enable checklist.** The Initiative family has a second
+member in the test tree, `tests/fixtures/type-members/initiative-hooli/` (AISDLC-854): a member
+bound to the fictional HOOLI project, loaded beside `types/` by the tests, or by a developer who
+names the root (`--extra-roots tests/fixtures/type-members`; the commands are in the provider guide)
+— never by the default registry, the type lints or a shipped command on its own — owning what a
+member owns (project and key prefix, local id and id field, directories, the four prefixes and
+`results_subdir`, same-project Outcomes with the write prefix in `parent_key_patterns`,
+`display.entity`, an `eval.config` stand-in) and proving on the real family the member ladder, the
+create step's member question and the emulator paths (a submit whose approve transition the workflow
+does not offer, a split, a fetch with a parent). Three decisions in this registry still assume the
+family has one SHIPPED member; a real second project takes them when it is enabled rather than
+inheriting them. The eval identity is the family's (`generate_eval_config.eval_stem`): two members
+would share the run name `<family>-speedrun`, the judge key `<family>_quality` and the MLflow
+experiment, so the generator needs a per-member identity decision first. The classification digest
+renders the sole member under the family's name: with two members each renders under its own with a
+`Label:` (declare `display.entity` on the member — `Red Hat AI Initiative` for the shipped one — or
+the label is `<entity> (<project>)`; with the fixture loaded the shipped member's label is the
+derived `Initiative (RHAISTRAT)`), and the create step's `Type:` line and the review's misfiled-item
+sentence name a member. The four prefixes the shipped member inherits —
+`pipeline.{poll_prefix,state_prefix}` and `snapshot.{prefix,report_prefix}`, all `initiative-` —
+must be owned by a second member (the cross-type rules keep them unique; the fixture's are
+`initiative-hooli-`, `initiative-hooli-snapshot-` and `initiative-hooli-run-`), while the shipped
+member keeps its inherited `initiative-run-` / `initiative-snapshot-` values: changing them orphans
+every run report and snapshot already under `initiative-rhaistrat/` in the results repository. Two
+more facts to know: the interactive poll files are already per member, `tmp/<member>-poll-*`
 (`POLL_FILE_PREFIX` is derived from the member's name, never inherited, so the sole member uses
 `tmp/initiative-rhaistrat-poll-*` today), and with a second member `--type <family>` resolves
-through the member ladder ("Resolution" below): a headless caller passes a deciding signal —
-`--type <member>`, `--project <KEY>`, or a `--jql` with a positive `project` clause — or stops
-with exit 3. `resolve` never reads `conventions.query_default`: a bare family name with no
-`--jql` and no other signal is exit 3 whatever project the descriptor's query names. The
-production autofixer's Initiative job composes its `--jql` from the type's
-`conventions.query_default` (which names the project; the job reads it through
-`type_registry.py get <type>`, which refuses a family name once it has two members) and its RFE
-job's `--jql` is a literal naming RHAIRFE — `resolve` would take the member from either clause,
-but the Initiative job also hands its `--type` to `bootstrap.sh --type`, to that `get` and to the
-scripts' argparse `--type` (`submit.py`), which need the member (AISDLC-852 names it). The
-eval dataset's `expected_classification` annotations and the `classification_signal` judge match
-the MEMBER name once two members render: the review's misfiled sentence becomes `consider
-/rfe-create --type <member>` and the judge's `--type {expected_classification}(?![a-z0-9_-])`
-regex (`eval/config/skeleton.yaml`), built from `expected_classification: initiative` today,
-stops matching — re-annotate the cases (case-027 and any Initiative-expected case) in the same PR.
+through the member ladder ("Resolution" below): a headless caller passes a deciding signal — `--type
+<member>`, `--project <KEY>`, or a `--jql` with a positive `project` clause — or stops with exit 3.
+`resolve` never reads `conventions.query_default`: a bare family name with no `--jql` and no other
+signal is exit 3 whatever project the descriptor's query names. The production autofixer's
+Initiative job composes its `--jql` from the type's `conventions.query_default` (which names the
+project; the job reads it through `type_registry.py get <type>`, which refuses a family name once it
+has two members) and its RFE job's `--jql` is a literal naming RHAIRFE — `resolve` would take the
+member from either clause, but the Initiative job also hands its `--type` to `bootstrap.sh --type`,
+to that `get` and to the scripts' argparse `--type` (`submit.py`), which take the member (`--type
+initiative-rhaistrat` since AISDLC-852).
+
+Enabling a real second project is `git mv tests/fixtures/type-members/initiative-hooli
+types/<member>` with the real key and, that day, the list below. The descriptor's shape, the
+emulator seed and the member's registry, ladder and emulator tests survive the move as a rename
+(the project key, the name, the four prefixes); the fixture's invisibility pins — the shipped
+`names()`, the silent README and user guide — do not, and are part of the registered price below.
+The categories below are the list; the counts beside them are a point-in-time measurement (0.5.1,
+November 2026, by the designs that preceded the fixture decision), kept so the categories are not
+re-derived — re-measure before enabling by moving the fixture under `types/` on a branch and
+running the suite.
+
+- Mechanical: replace the `eval.config` stand-in by the member's own config name; add
+  `eval.dataset`; decide `eval.mlflow_experiment` — the per-member identity question above (the
+  recorded proposal: run name and judge key stay the family's, the MLflow experiment is per
+  member; `generate_eval_config.eval_stem` is where it lands); rename the HOOLI seed in
+  `tests/conftest.py`; delete the fixture root and re-point the `members` rows of
+  `tests/fixtures/type-families/create-cases.yaml` — or keep both, the fixture as the two-member
+  reference of the shipped family.
+- The registered price (then about 392 test failures common to any registered member, +31 when
+  the project is KONFLUX, the suite's canonical unbound key; 410 in the shipped-member design's
+  own run) —
+  the `--type initiative` CLI inputs in some forty test files, the `OK:` / `registered types:` /
+  `names()` pins, the digest goldens (`TYPES: rfe, initiative`), `tests/data/schemas-golden.json`
+  regenerated, the typed-prompt allow-lists keyed per member, the AGENTS.md block and the README /
+  user-guide rows per registered name (`tests/test_readme_doc.py`, `tests/test_user_guide_doc.py`,
+  `tests/test_type_registry_pins.py`) — the README and the user guide gain the member HERE, when
+  it is enabled, not when it registers in the test tree; `display.entity: Red Hat AI Initiative`
+  on the shipped member (test-forced once a member whose name sorts before `initiative-rhaistrat`
+  registers, `tests/test_readme_doc.py`; the `{ENTITY}` ripple through the skill bodies,
+  `split_submit.py` and the generated config; the `an {ENTITY}` sites of the review prompts
+  reworded article-free); the no-ids forms of `/rfe-review`, `/rfe-submit` and `/rfe-split`,
+  which must hand `resolve` a deciding signal (each candidate's local task files as `--artifact`)
+  once bare `--type initiative` is `TYPE AMBIGUOUS`; AGENTS.md's note that the family's short
+  schema names (`initiative-task` / `initiative-review`) are accepted, no longer true; the
+  `.fullsend/` prompts' `--type initiative` sentence and the eval workflow's type input with its
+  `^[a-z][a-z0-9-]*$` probe; the autofixer already names the member.
+- The RFE review's misfiled-item sentence: prefer naming the FAMILY — the review agent prompt and
+  `types/rfe/prompts/review-rules.md` build `consider /rfe-create --type <its type>` from the
+  digest, and a row with a `Family:` line lets them name it — over re-annotating case-027: the
+  judges match `--type initiative` (the `--type {expected_classification}(?![a-z0-9_-])` regex
+  and the `--type {expected}` substring of `eval/config/skeleton.yaml`), the case's
+  `expected_classification: initiative` stays, and a posted comment never carries a member name.
+- The member's eval, deferred whole: a member `eval/` directory carrying BOTH `fragment.yaml` and
+  `pairwise-judge.md` (`generate_eval_config.eval_dir` is whole-directory; a member fragment
+  restates the family's with the project's own `entity_long`, `inputs.questions_context`,
+  `outputs.task_fields` and `threshold_notes`, and the pairwise copy is byte-identical until a
+  per-file fallback lands); the committed render of `generate_eval_config.py --type <member>`,
+  joining `GENERATED` in `tests/test_eval_profiles.py`; a dataset of at least 16 anonymised cases
+  with at least one sparse and four `revision-expected` weak drafts ("Adding a type" above;
+  AGENTS.md's dataset policy widened to every dataset under `eval/`, and a mechanical PII floor in
+  a test); the first baseline — `/eval-run --config <config> --model opus --run-id
+  <date>-<model>-<member>`, the suffix because the run directory `eval/runs/<family>-speedrun/` is
+  the family's and both members write to it — with its `threshold_notes` and `eval/README.md`
+  record; CI dispatch, whose two routes both stop at anything the registry's default root does not
+  list (the GitHub workflow's probe, the GitLab job's `type_registry.py get` without
+  `--extra-roots`) — moot for a member under `types/`, open for an out-of-tree one; a minor
+  release with a note on bare `--type initiative`.
 
 `tests/fixtures/type-families/` is the two-member reference family (`brief` with `brief-acme` and
-`brief-globex`): the family carries every typed file and the eval prose, the members only
-`type.yaml`, and its README lists the commands to run against it.
+`brief-globex`: the family carries every typed file and the eval prose, the members only
+`type.yaml`) and `tests/fixtures/type-members/` the second member of the shipped `initiative`
+family (`initiative-hooli`, `type.yaml` only, loaded beside `types/`); each root's README lists
+the commands to run against it.
 
 ## Classification block (§6)
 
