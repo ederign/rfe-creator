@@ -556,6 +556,15 @@ class TestPerTypeGate:
         _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "Red Hat AI"))
         _assert_finding(_validate(types_copy), "Red Hat AI", "rfe")
 
+    @pytest.mark.parametrize("org", ["Red Hat AI", "a" * 65, 42, "rhai\n", "-rhai", ""], ids=repr)
+    def test_the_full_gate_refuses_a_malformed_org(self, types_copy, org):
+        """With jsonschema the rule still reports (the schema's re.search would let a trailing
+        newline through; the rule's fullmatch does not)."""
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", org))
+        _assert_finding(
+            _validate(types_copy), f"org must match {validate_types.ORG_RE.pattern}", "rfe"
+        )
+
     def test_an_org_longer_than_64_characters_is_a_schema_finding(self, types_copy):
         """The bundler's grammar is ^[a-z][a-z0-9-]{0,63}$: a longer org would be written as
         usage.json null, so gate 1 refuses it; 64 characters is the bound and passes."""
@@ -1729,6 +1738,31 @@ class TestMissingJsonschema:
         assert out.startswith("VERIFY FAILED: type 'rfe' — ")
         assert "pipeline.rubric.ref must be a 7-40 character lowercase hex commit SHA" in out
         assert out.rstrip().endswith("(JSON-Schema shape check skipped: jsonschema not installed)")
+
+    @pytest.mark.parametrize("org", ["Red Hat AI", "a" * 65, 42, "rhai\n", "-rhai", ""], ids=repr)
+    def test_verify_without_jsonschema_refuses_a_malformed_org(
+        self, monkeypatch, capsys, types_copy, org
+    ):
+        monkeypatch.setitem(sys.modules, "jsonschema", None)
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", org))
+        rc = validate_types.main(
+            ["--verify", "--type", "rfe", "--root", str(types_copy), "--no-eval-sync"]
+        )
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert out.startswith("VERIFY FAILED: type 'rfe' — ")
+        assert f"org must match {validate_types.ORG_RE.pattern}" in out
+        assert repr(org) in out
+
+    def test_verify_without_jsonschema_accepts_a_64_character_org(
+        self, monkeypatch, capsys, types_copy
+    ):
+        monkeypatch.setitem(sys.modules, "jsonschema", None)
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "a" * 64))
+        rc = validate_types.main(
+            ["--verify", "--type", "rfe", "--root", str(types_copy), "--no-eval-sync"]
+        )
+        assert rc == 0, capsys.readouterr().out
 
     def test_api_degraded_report_names_the_skipped_check(self, monkeypatch):
         monkeypatch.setitem(sys.modules, "jsonschema", None)

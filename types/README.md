@@ -126,12 +126,14 @@ Identical in both files — shared machinery, **not** extension points: `schema_
 `org` (string, `^[a-z][a-z0-9-]{0,63}$`: at most 64 characters, the telemetry bundler's own
 grammar, which records a longer value as `null`) names the org that owns the type: `rhai` (Red Hat AI) for the
 shipped `rfe` and `initiative` (the family; its member `initiative-rhaistrat` inherits it). The
-pipelines' telemetry bundler (`telemetry_bundle.py --org`, in strat-creator, rfe-autofixer and
-epic-decomposer) records it as the `org` field of each run's agentic-telemetry/v1 `usage.json`, read
+pipelines' telemetry bundler (`telemetry_bundle.py --org`, being added in strat-creator,
+rfe-autofixer and epic-decomposer — strat-creator: fullsend-ai/strat-creator#151; until that change
+lands in a pipeline, its runs do not record it) records it as the `org` field of each run's agentic-telemetry/v1 `usage.json`, read
 with `python3 scripts/type_registry.py get <type> org`, so the cost dashboards can tell one org's
 types from another's. The schema leaves it optional so a family may leave it to its members; gate 1
 (`validate_types.org_messages`) requires it on every concrete type after the family merge, and
-fails with `org is required on concrete type '<name>'`. It is an extension point (Identity row above):
+fails with `org is required on concrete type '<name>'`, or `org must match ...` for a value outside
+the grammar (checked by the rule too, so the jsonschema-free `--verify` path refuses it). It is an extension point (Identity row above):
 the two shipped descriptors happen to share `rhai`, and a type from another org sets its own. A missing value never blocks a run's results: the bundler writes `"org": null`.
 
 ## Type families (`abstract` / `extends`)

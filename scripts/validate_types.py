@@ -167,6 +167,9 @@ DEFAULT_ASSESS_DIR = Path(".context") / "assess-rfe"
 # checks it out and verifies the checkout (ASSESS_RFE_REF overrides). Matched with
 # fullmatch so a trailing newline (which `$` alone tolerates) is rejected.
 RUBRIC_REF_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# The owning org: the telemetry bundler's exact grammar (a value outside it is written to
+# usage.json as null). fullmatch, so a trailing newline the schema's re.search lets through fails.
+ORG_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 # Cross rule 6 keys descriptors by repository identity, not by the spelling the schema
 # accepts: `owner/repo`, `https://github.com/owner/repo[.git][/]`, and for robustness the
 # `git@github.com:owner/repo.git` / `ssh://git@github.com/...` forms.
@@ -856,13 +859,20 @@ def org_messages(desc):
     merge: the pipelines' telemetry bundler records it as ``usage.json`` ``org``, so cost
     dashboards can tell one org's types from another's. A member inherits its family's value;
     a family may leave it to its members (``family_findings`` does not run this rule). The
-    value's grammar is the JSON-Schema finding."""
-    if _opt(desc, "org") is not None:
+    value must also match ``ORG_RE``, the bundler's grammar, checked here as well as by the
+    schema so the dependency-free ``--verify`` path (no jsonschema) refuses a malformed org."""
+    org = _opt(desc, "org")
+    if org is None:
+        return [
+            f"org is required on concrete type {desc.name!r}: declare the owning org (e.g. "
+            "org: rhai) in its type.yaml, or in its family's; the telemetry bundler records it "
+            "as usage.json org"
+        ]
+    if isinstance(org, str) and ORG_RE.fullmatch(org):
         return []
     return [
-        f"org is required on concrete type {desc.name!r}: declare the owning org (e.g. "
-        "org: rhai) in its type.yaml, or in its family's; the telemetry bundler records it as "
-        "usage.json org"
+        f"org must match {ORG_RE.pattern} (a lowercase identifier of at most 64 characters, "
+        f"the telemetry bundler's grammar) on type {desc.name!r}, got {org!r}"
     ]
 
 
