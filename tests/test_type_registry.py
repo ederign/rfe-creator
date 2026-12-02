@@ -1031,6 +1031,14 @@ class TestCli:
         assert result.returncode == 0
         assert result.stdout == "RFE-\n"
 
+    @pytest.mark.parametrize("name", ["rfe", MEMBER])
+    def test_get_org(self, name):
+        """The telemetry callers read the owning org this way (usage.json org); the member
+        inherits the family's."""
+        result = _cli("get", name, "org")
+        assert result.returncode == 0
+        assert result.stdout == "rhai\n"
+
     def test_get_null_prints_null(self):
         result = _cli("get", "initiative", "pipeline.rubric.export")
         assert result.returncode == 0

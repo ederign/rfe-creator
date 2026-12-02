@@ -520,6 +520,38 @@ class TestPerTypeGate:
             for i, s in enumerate(stages)
         ]
 
+    def test_a_concrete_type_without_org_fails(self, types_copy):
+        """Every concrete type declares its owning org: the telemetry bundler writes it as
+        usage.json org. The finding names the type and stays on it."""
+        _mutate(types_copy, "rfe", lambda d: d.pop("org"))
+        report = _validate(types_copy)
+        _assert_finding(report, "org is required on concrete type 'rfe'", "rfe")
+        assert not _find(report, "org is required", MEMBER)
+
+    def test_a_member_inherits_its_familys_org(self, types_copy):
+        """The member file declares no org and passes on the family's; dropping the family's
+        fails the member (the family itself may leave it out), and the member's own value wins."""
+        assert "org" not in _read_yaml(types_copy / MEMBER / "type.yaml")
+        assert (
+            type_registry.load(root=types_copy, extra_roots=[], env={}).get(MEMBER).data["org"]
+            == "rhai"
+        )
+        _mutate(types_copy, FAMILY, lambda d: d.pop("org"))
+        report = _validate(types_copy)
+        _assert_finding(report, f"org is required on concrete type {MEMBER!r}", MEMBER)
+        assert not _find(report, "org is required", FAMILY)
+        assert not _find(report, "org is required", "rfe")
+        _mutate(types_copy, MEMBER, lambda d: d.__setitem__("org", "other-org"))
+        assert not _find(_validate(types_copy), "org is required")
+        assert (
+            type_registry.load(root=types_copy, extra_roots=[], env={}).get(MEMBER).data["org"]
+            == "other-org"
+        )
+
+    def test_an_org_outside_the_grammar_is_a_schema_finding(self, types_copy):
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "Red Hat AI"))
+        _assert_finding(_validate(types_copy), "Red Hat AI", "rfe")
+
     def test_missing_prompt_file(self, types_copy):
         _mutate(
             types_copy,

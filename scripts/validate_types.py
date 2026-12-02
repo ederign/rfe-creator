@@ -851,6 +851,21 @@ def kind_messages(desc):
     ]
 
 
+def org_messages(desc):
+    """Every concrete type declares its owning org (``org``, e.g. ``rhai``), after the family
+    merge: the pipelines' telemetry bundler records it as ``usage.json`` ``org``, so cost
+    dashboards can tell one org's types from another's. A member inherits its family's value;
+    a family may leave it to its members (``family_findings`` does not run this rule). The
+    value's grammar is the JSON-Schema finding."""
+    if _opt(desc, "org") is not None:
+        return []
+    return [
+        f"org is required on concrete type {desc.name!r}: declare the owning org (e.g. "
+        "org: rhai) in its type.yaml, or in its family's; the telemetry bundler records it as "
+        "usage.json org"
+    ]
+
+
 def build_error_stub(desc, phase=ERROR_STUB_PHASE):
     """The frontmatter verify_phase.py:105-127 writes for an id whose agent produced
     nothing — built from the descriptor instead of verify_phase._TYPE_CONFIG.
@@ -1050,6 +1065,7 @@ def per_type_findings(
         messages.append(f"type field {declared!r} does not match the directory name {desc.name!r}")
     rules = [
         ("kind", lambda: kind_messages(desc)),
+        ("org", lambda: org_messages(desc)),
         ("file references", lambda: path_messages(desc, repo_root, eval_gate=eval_gate)),
         ("stage skills", lambda: stage_skill_messages(desc, repo_root)),
         ("typed prompts", lambda: typed_prompt_messages(desc, repo_root)),

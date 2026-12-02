@@ -67,6 +67,8 @@ itself is fine — `resolve()` follows the link).
    `split` and `auto-fix` — the stages the dispatcher's phase table launches through the registry;
    `python3 scripts/pipeline_state.py init` refuses a type that omits one before any state is
    written, and gate 1 requires `pipeline.prompts.template` for a type that creates or splits.
+   Set `org` to your org's identifier (the copied `org: rhai` is Red Hat AI's; "Owning org
+   (`org`)" below).
 3. `python3 scripts/validate_types.py` (gate 1); after `bash scripts/bootstrap.sh`,
    `python3 scripts/validate_types.py --with-deps` (gate 2). Inspect with
    `python3 scripts/type_registry.py show <name>` / `binding <name>`.
@@ -118,6 +120,19 @@ Identical in both files — shared machinery, **not** extension points: `schema_
 `identity.tracker`, `identity.jira.{split_link_type,state_map}`, `companions.removed_context`,
 `schema.task.priority`, `pipeline.{stages,resplit,rubric.repo}`, `pipeline.context_sources[]`
 (name/bootstrap/required), and eight of the ten eval judge thresholds.
+
+## Owning org (`org`)
+
+`org` (string, `^[a-z][a-z0-9-]*$`) names the org that owns the type: `rhai` (Red Hat AI) for the
+shipped `rfe` and `initiative` (the family; its member `initiative-rhaistrat` inherits it). The
+pipelines' telemetry bundler (`telemetry_bundle.py --org`, in strat-creator, rfe-autofixer and
+epic-decomposer) records it as the `org` field of each run's agentic-telemetry/v1 `usage.json`, read
+with `python3 scripts/type_registry.py get <type> org`, so the cost dashboards can tell one org's
+types from another's. The schema leaves it optional so a family may leave it to its members; gate 1
+(`validate_types.org_messages`) requires it on every concrete type after the family merge, and
+fails with `org is required on concrete type '<name>'`. It is the same value in both shipped
+descriptors, so it is not in the extension-point diff above, but a type from another org sets its
+own. A missing value never blocks a run's results: the bundler writes `"org": null`.
 
 ## Type families (`abstract` / `extends`)
 
