@@ -404,7 +404,7 @@ field.
   - A `classification` finding names the phrase: reword it so each type's signals are its
     own, keep a phrase on one side only, and give every type with a `create` stage a block once
     one type has it.
-- [ ] **Set `org`** — the owning org's identifier (`^[a-z][a-z0-9-]*$`; `rhai` is Red Hat AI's),
+- [ ] **Set `org`** — the owning org's identifier (`^[a-z][a-z0-9-]{0,63}$`; `rhai` is Red Hat AI's),
   on the type or on its family. The telemetry bundler records it as `usage.json` `org`
   ("Owning org (`org`)" in [`types/README.md`](../types/README.md)).
   - Fails, under the descriptor lint, with `ERROR <type>: org is required on concrete type

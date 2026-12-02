@@ -530,7 +530,7 @@ class TestPerTypeGate:
 
     def test_a_member_inherits_its_familys_org(self, types_copy):
         """The member file declares no org and passes on the family's; dropping the family's
-        fails the member (the family itself may leave it out), and the member's own value wins."""
+        fails the member (the family itself may leave it out)."""
         assert "org" not in _read_yaml(types_copy / MEMBER / "type.yaml")
         assert (
             type_registry.load(root=types_copy, extra_roots=[], env={}).get(MEMBER).data["org"]
@@ -541,16 +541,28 @@ class TestPerTypeGate:
         _assert_finding(report, f"org is required on concrete type {MEMBER!r}", MEMBER)
         assert not _find(report, "org is required", FAMILY)
         assert not _find(report, "org is required", "rfe")
+
+    def test_a_members_own_org_beats_its_familys(self, types_copy):
+        """The family keeps rhai; the member's own value wins the merge and passes gate 1."""
+        assert _read_yaml(types_copy / FAMILY / "type.yaml")["org"] == "rhai"
         _mutate(types_copy, MEMBER, lambda d: d.__setitem__("org", "other-org"))
-        assert not _find(_validate(types_copy), "org is required")
-        assert (
-            type_registry.load(root=types_copy, extra_roots=[], env={}).get(MEMBER).data["org"]
-            == "other-org"
-        )
+        registry = type_registry.load(root=types_copy, extra_roots=[], env={})
+        assert registry.get(MEMBER).data["org"] == "other-org"
+        assert _read_yaml(types_copy / FAMILY / "type.yaml")["org"] == "rhai"
+        report = _validate(types_copy)
+        assert report.ok, report.lines()
 
     def test_an_org_outside_the_grammar_is_a_schema_finding(self, types_copy):
         _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "Red Hat AI"))
         _assert_finding(_validate(types_copy), "Red Hat AI", "rfe")
+
+    def test_an_org_longer_than_64_characters_is_a_schema_finding(self, types_copy):
+        """The bundler's grammar is ^[a-z][a-z0-9-]{0,63}$: a longer org would be written as
+        usage.json null, so gate 1 refuses it; 64 characters is the bound and passes."""
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "a" * 64))
+        assert _validate(types_copy).ok
+        _mutate(types_copy, "rfe", lambda d: d.__setitem__("org", "a" * 65))
+        _assert_finding(_validate(types_copy), "a" * 65, "rfe")
 
     def test_missing_prompt_file(self, types_copy):
         _mutate(

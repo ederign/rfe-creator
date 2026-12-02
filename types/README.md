@@ -107,7 +107,7 @@ asserts that every differing or one-sided leaf falls under one of these keys:
 
 | Group | Dotted keys that differ between the two files |
 |---|---|
-| Identity | `type`, `display.entity`, `display.entity_plural`, `identity.jira.{project,issue_type,key_prefixes}`, `identity.{local_prefix,local_id_pattern,id_field}` |
+| Identity | `type`, `org`, `display.entity`, `display.entity_plural`, `identity.jira.{project,issue_type,key_prefixes}`, `identity.{local_prefix,local_id_pattern,id_field}` |
 | Classification | `classification.{summary,driver,signals,counter_signals,examples}` (§6; "Classification block" below) |
 | Layout | `dirs.{tasks,originals,reviews}`, `index.enabled`, `companions.comments`, `batch.extra_fields`, `snapshot.{prefix,report_prefix,results_subdir}` (`results_subdir` = the type's subtree of the shared results repository: `''` the root for `rfe`, grandfathered; every other type `<type>-<project lowercased>`, `initiative-rhaistrat/` for the Initiative member `initiative-rhaistrat`, so a second deployment of the type against another Jira project gets its own subtree; a member of a type family names its subtree after itself) |
 | Conventions | `conventions.{type_label,label_prefix,comment_prefix,removed_context_preamble,query_default,parent_key_patterns}`, `conventions.labels.*` (every reserved key; `alignment.*` only when an alignment dimension exists; `type_confirmed` the human exit of the review's misfiled-item check — set by a human, read by the review prompt as the `TYPE_CONFIRMED_LABEL` launch var, composed by no script; `opt_in` only for a type production selects by label — Initiative `initiative-autofix-opt-in` — the value rfe-autofixer's selection JQL and strat-creator's intake should read through `type_registry.py get <type> conventions.labels.opt_in` rather than copy; read by no rfe-creator script) |
@@ -123,16 +123,16 @@ Identical in both files — shared machinery, **not** extension points: `schema_
 
 ## Owning org (`org`)
 
-`org` (string, `^[a-z][a-z0-9-]*$`) names the org that owns the type: `rhai` (Red Hat AI) for the
+`org` (string, `^[a-z][a-z0-9-]{0,63}$`: at most 64 characters, the telemetry bundler's own
+grammar, which records a longer value as `null`) names the org that owns the type: `rhai` (Red Hat AI) for the
 shipped `rfe` and `initiative` (the family; its member `initiative-rhaistrat` inherits it). The
 pipelines' telemetry bundler (`telemetry_bundle.py --org`, in strat-creator, rfe-autofixer and
 epic-decomposer) records it as the `org` field of each run's agentic-telemetry/v1 `usage.json`, read
 with `python3 scripts/type_registry.py get <type> org`, so the cost dashboards can tell one org's
 types from another's. The schema leaves it optional so a family may leave it to its members; gate 1
 (`validate_types.org_messages`) requires it on every concrete type after the family merge, and
-fails with `org is required on concrete type '<name>'`. It is the same value in both shipped
-descriptors, so it is not in the extension-point diff above, but a type from another org sets its
-own. A missing value never blocks a run's results: the bundler writes `"org": null`.
+fails with `org is required on concrete type '<name>'`. It is an extension point (Identity row above):
+the two shipped descriptors happen to share `rhai`, and a type from another org sets its own. A missing value never blocks a run's results: the bundler writes `"org": null`.
 
 ## Type families (`abstract` / `extends`)
 
@@ -897,7 +897,8 @@ the `extra_rules` consistency check, the `annotations_extra` lines, the run-repo
 
 1. **Gate 1 — lint time** (`python3 scripts/validate_types.py`, in `make lint` and CI): at least one
    descriptor is discovered (an empty root fails, never a vacuous pass); JSON Schema; `kind` is
-   `work-item`; every `pipeline.stages` entry has its generic skill (`.claude/skills/rfe-<stage>/SKILL.md`,
+   `work-item`; every concrete type declares `org` after the family merge (a family may leave it to
+   its members; "Owning org (`org`)" above); every `pipeline.stages` entry has its generic skill (`.claude/skills/rfe-<stage>/SKILL.md`,
    under the plugin root — a drop-in root ships judgement, never a body); every referenced file exists — the typed files (`pipeline.prompts.*`,
    `dimensions[].prompt`) resolved through `Descriptor.typed_path` — the absolute form
    `launch-vars` falls back to when the working directory does not carry the file (under the

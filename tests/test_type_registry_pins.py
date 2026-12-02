@@ -3392,6 +3392,7 @@ class TestGrandfathered:
 
 EXTENSION_POINTS = [
     r"^type$",
+    r"^org$",  # usage.json org: equal in the shipped pair, a new provider sets its own
     r"^extends$",  # merged data keeps the leaf: a member names its family (AISDLC-851)
     r"^display\.",
     r"^classification\.",

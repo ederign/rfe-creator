@@ -12,6 +12,7 @@
 schema_version: 1
 type: epic
 display: { entity: Epic, entity_plural: Epics }
+org: rhai                                               # the owning org (usage.json org), complete like the shipped descriptors
 kind: decomposition                                     # its own 13-phase engine (pipeline_state.py:54-60: BATCH_START, FETCH, DECOMPOSE, REVIEW_DECOMP, REVISE_DECOMP, RE_REVIEW_CHECK, RE_REVIEW, REVISE_CHECK, RE_REVISE, BATCH_DONE, ERROR_COLLECT, REPORT, DONE) — 1:N decompose, set-level review, create-only submit. Recorded; the v1 engine runs work-item only
 # classification: omitted on purpose — the block is optional (design §6, AISDLC-189) and a decomposition kind has no create stage to classify for; the gate's all-or-none rule reads registered work-item types only
 
