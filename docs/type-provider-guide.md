@@ -404,6 +404,11 @@ field.
   - A `classification` finding names the phrase: reword it so each type's signals are its
     own, keep a phrase on one side only, and give every type with a `create` stage a block once
     one type has it.
+- [ ] **Set `org`** — the owning org's identifier (`^[a-z][a-z0-9-]{0,63}$`; `rhai` is Red Hat AI's),
+  on the type or on its family. The telemetry bundler records it as `usage.json` `org`
+  ("Owning org (`org`)" in [`types/README.md`](../types/README.md)).
+  - Fails, under the descriptor lint, with `ERROR <type>: org is required on concrete type
+    '<type>': ...` when neither the type nor its family declares it.
 - [ ] **No new literal key-prefix predicates** — `python3 scripts/lint_prefix_predicates.py`.
   - Passes with `OK: <n> file(s) scanned, <k> grandfathered occurrence(s) in <f> file(s) within
     baseline (prefixes: ...)`; the prefix list includes your type's prefixes as soon as it is

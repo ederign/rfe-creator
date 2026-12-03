@@ -167,6 +167,9 @@ DEFAULT_ASSESS_DIR = Path(".context") / "assess-rfe"
 # checks it out and verifies the checkout (ASSESS_RFE_REF overrides). Matched with
 # fullmatch so a trailing newline (which `$` alone tolerates) is rejected.
 RUBRIC_REF_RE = re.compile(r"^[0-9a-f]{7,40}$")
+# The owning org: the telemetry bundler's exact grammar (a value outside it is written to
+# usage.json as null). fullmatch, so a trailing newline the schema's re.search lets through fails.
+ORG_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 # Cross rule 6 keys descriptors by repository identity, not by the spelling the schema
 # accepts: `owner/repo`, `https://github.com/owner/repo[.git][/]`, and for robustness the
 # `git@github.com:owner/repo.git` / `ssh://git@github.com/...` forms.
@@ -851,6 +854,28 @@ def kind_messages(desc):
     ]
 
 
+def org_messages(desc):
+    """Every concrete type declares its owning org (``org``, e.g. ``rhai``), after the family
+    merge: the pipelines' telemetry bundler records it as ``usage.json`` ``org``, so cost
+    dashboards can tell one org's types from another's. A member inherits its family's value;
+    a family may leave it to its members (``family_findings`` does not run this rule). The
+    value must also match ``ORG_RE``, the bundler's grammar, checked here as well as by the
+    schema so the dependency-free ``--verify`` path (no jsonschema) refuses a malformed org."""
+    org = _opt(desc, "org")
+    if org is None:
+        return [
+            f"org is required on concrete type {desc.name!r}: declare the owning org (e.g. "
+            "org: rhai) in its type.yaml, or in its family's; the telemetry bundler records it "
+            "as usage.json org"
+        ]
+    if isinstance(org, str) and ORG_RE.fullmatch(org):
+        return []
+    return [
+        f"org must match {ORG_RE.pattern} (a lowercase identifier of at most 64 characters, "
+        f"the telemetry bundler's grammar) on type {desc.name!r}, got {org!r}"
+    ]
+
+
 def build_error_stub(desc, phase=ERROR_STUB_PHASE):
     """The frontmatter verify_phase.py:105-127 writes for an id whose agent produced
     nothing — built from the descriptor instead of verify_phase._TYPE_CONFIG.
@@ -1050,6 +1075,7 @@ def per_type_findings(
         messages.append(f"type field {declared!r} does not match the directory name {desc.name!r}")
     rules = [
         ("kind", lambda: kind_messages(desc)),
+        ("org", lambda: org_messages(desc)),
         ("file references", lambda: path_messages(desc, repo_root, eval_gate=eval_gate)),
         ("stage skills", lambda: stage_skill_messages(desc, repo_root)),
         ("typed prompts", lambda: typed_prompt_messages(desc, repo_root)),

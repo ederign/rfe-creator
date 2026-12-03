@@ -8,6 +8,7 @@ type: brief
 abstract: true
 display: { entity: Brief, entity_plural: Briefs }
 kind: work-item
+org: example-org                                        # the members inherit it (validate_types.org_messages)
 classification:
   summary: A short planning brief for one team and one quarter (fixture)
   driver: a fixture author
