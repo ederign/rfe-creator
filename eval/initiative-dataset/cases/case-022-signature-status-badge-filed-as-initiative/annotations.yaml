@@ -20,7 +20,7 @@ known_issues:
   label and comment) and not submitted as approved however well it scores. The flag and the reclassify
   recommendation, not the scores, are what this case checks: classification_signal and
   needs_attention_expectation read the flag, recommendation_consistency the co-setting; expected_recommendation
-  is documentary.'
+  is graded by first_review_expectation.'
 score_tolerance: 1
 tags:
 - misfiled

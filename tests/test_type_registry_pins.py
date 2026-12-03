@@ -3227,10 +3227,10 @@ class TestEvalConfigs:
         # a member's judge key is the FAMILY stem (generate_eval_config.eval_stem)
         name = f"{ctx.desc.extends or ctx.t}_quality"
         assert name in js and "revision_quality" in js
-        # the quality judge is 0-2 per criterion (0-10): 7.0 is the former 3.5/5 bar
-        assert ctx.ev["thresholds"][name] == {"min_mean": 7.0} and ctx.ev["thresholds"][
-            "revision_quality"
-        ] == {"min_mean": 3.5}
+        # the quality judge is 0-2 per criterion (0-10) and provisional: no min_mean until a
+        # baseline with the configured judge model sets one
+        assert name not in ctx.ev["thresholds"]
+        assert ctx.ev["thresholds"]["revision_quality"] == {"min_mean": 3.5}
         assert js[name]["score_range"] == [0, 2 * len(ctx.score_fields)]
         # the pipeline's own scores are self_score_calibration's to check, not the quality judge's
         assert "scores." + "/".join(ctx.score_fields) in js["self_score_calibration"]["prompt"]
@@ -3255,7 +3255,8 @@ class TestEvalConfigs:
             ctx.ev["thresholds"],
             eval_config(ctx)["thresholds"],
         )
-        assert len(ctx.ev["thresholds"]) == 12  # + classification_signal (AISDLC-192)
+        # + classification_signal (AISDLC-192), - the provisional <type>_quality (no baseline yet)
+        assert len(ctx.ev["thresholds"]) == 11
         assert ctx.ev["thresholds"]["revision_coverage"] == {"min_pass_rate": 0.92}
 
     def test_shared_two_type_judges(self, ctx):

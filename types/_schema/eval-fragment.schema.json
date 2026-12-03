@@ -13,7 +13,6 @@
     "outputs",
     "architecture_context",
     "quality",
-    "calibration",
     "revision"
   ],
   "additionalProperties": false,
@@ -120,9 +119,13 @@
     },
     "calibration": {
       "type": "object",
-      "required": ["extra_checks"],
+      "description": "Optional (added after schema_version 1 shipped, so absent means empty): typed prose for the self_score_calibration judge. scripts/generate_eval_config.py defaults each missing key to an empty block.",
       "additionalProperties": false,
       "properties": {
+        "why_rule": {
+          "$ref": "#/$defs/block",
+          "description": "Optional paragraph restating how the type's own assess rubric scores WHY (its evidence ladder), so the calibration judge's 'warranted' WHY is the pipeline's rubric, not the content judge's input-relative WHY; empty for none."
+        },
         "extra_checks": {
           "$ref": "#/$defs/block",
           "description": "Optional paragraph of the pipeline's own verdicts (feasibility, alignment, ...) the self_score_calibration judge also checks; empty for none."

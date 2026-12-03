@@ -159,7 +159,8 @@ eval:
     revision_coverage: { min_pass_rate: 0.92 }
     pipeline_flow: { min_pass_rate: 1.0 }
     architecture_context_used: { min_pass_rate: 0.85 }
-    initiative_quality: { min_mean: 7.0 }                # 0-10 since the per-criterion judge (3.5/5 before: the same 70% bar)
+    # initiative_quality: PROVISIONAL, no min_mean. The 0-10 per-criterion judge has no baseline
+    # with the configured judge model yet; set it from the first post-merge run (eval/README.md).
     revision_quality: { min_mean: 3.5 }
     classification_signal: { min_pass_rate: 0.92 }     # AISDLC-192: provisional until the first baseline with the misfiled and ambiguous cases; see eval/fragment.yaml threshold_notes
   annotations_extra: [expected_alignment, expected_classification]               # eval-initiative.yaml:53

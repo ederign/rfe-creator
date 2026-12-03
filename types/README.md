@@ -738,7 +738,7 @@ committed config is stale:
 | Source | Holds | Change it when |
 |---|---|---|
 | `eval/config/skeleton.yaml` | The structure, every deterministic check, the shared judge prose and the placeholder slots — once | A judge or check should change for every type |
-| `types/<t>/eval/fragment.yaml` | The typed prose only (schema `types/_schema/eval-fragment.schema.json`): what the inputs and outputs are, the quality criteria, the revision-quality paragraphs, the calibration notes, the architecture-context carve-out (`not_relevant_pattern`, `null` for rfe) | The type's judgement wording changes |
+| `types/<t>/eval/fragment.yaml` | The typed prose only (schema `types/_schema/eval-fragment.schema.json`): what the inputs and outputs are, the content-only quality criteria and `quality.extra_checks`, the optional `calibration.why_rule` / `calibration.extra_checks` of the `self_score_calibration` judge (the pipeline's own verdicts belong there, not in the quality judge), the revision-quality paragraphs, the threshold notes (`threshold_notes`), the architecture-context carve-out (`not_relevant_pattern`, `null` for rfe) | The type's judgement wording changes |
 | `types/<t>/type.yaml` | Identity, `dirs`, `score_fields`, `extra_fields` / `extra_rules`, report keys and `eval.thresholds` (verbatim, authoritative) | A type fact or a threshold changes |
 
 The template language is deliberately tiny (the script's docstring is the reference):

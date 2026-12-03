@@ -48,6 +48,15 @@ quality:
     - Be right-sized for a single strategy feature
   extra_checks: ""
 calibration:
+  why_rule: |
+    Score WHY as the pipeline's assess rubric does, by the strongest evidence present:
+    0 = no justification, circular reasoning, or a problem description with no
+    reference to actual customers, segments or market data; 1 = generic segments,
+    market positioning, analyst references or competitive gaps, with no customer-level
+    evidence; 2 = named customer accounts, specific revenue or deal impact, or a
+    strategic investment with a clear causal chain to this capability. Take stated
+    evidence at face value. An RFE that honestly says it has no customer evidence is
+    warranted WHY 0 here.
   extra_checks: ""
 revision:
   assessments: |
@@ -124,7 +133,8 @@ threshold_notes:
     naming that type (expected_needs_attention: true on case-027), and its
     recommendation by recommendation_consistency at 1.0 (since 2026-11-17 the
     flag and recommendation reclassify imply each other; expected_recommendation
-    reclassify on case-027 is documentary). A review whose recommendation is
+    reclassify on case-027 is graded by first_review_expectation, no threshold
+    yet). A review whose recommendation is
     reclassify counts as flagged here even without the source or the sentence,
     so a bare reclassify on a none case (case-028) is a precision miss.
     Baseline 2026-11-03 (run 2026-11-03-opus-4-6 on ef82342, eval pipeline

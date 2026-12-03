@@ -36,6 +36,7 @@ stdlib + pyyaml only (design Q5); the fragment JSON-Schema check lives in valida
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
 import keyword
 import os
@@ -66,6 +67,10 @@ BLOCK_LINE = re.compile(r"^(?P<indent>[ \t]*)\$\{(?P<name>[a-z][a-z0-9_.]*)\}[ \
 # Fragment keys the generator consumes outside the placeholder walk.
 _FRAGMENT_META_KEYS = ("schema_version",)
 _FRAGMENT_DERIVED_KEYS = ("architecture_context.not_relevant_pattern",)
+# the functions a harness reward formula may call (agent_eval/harbor/reward.py _SAFE_FUNCS).
+_REWARD_FUNCS = frozenset(("min", "max", "abs", "round", "sum", "len", "mean"))
+# calibration.* slots: optional (added after schema_version 1 shipped), each defaults to "".
+CALIBRATION_SLOTS = ("why_rule", "extra_checks")
 
 # ${gen.<name>} values, for the skeleton author. Each is documented at its builder below.
 DERIVED = (
@@ -79,6 +84,7 @@ DERIVED = (
     "score_fields_py",
     "criteria_count",
     "quality_max",
+    "criterion_labels",
     "quality_judge",
     "annotations_extra",
     "review_extra_fields",
@@ -156,6 +162,12 @@ def load_fragment(desc):
             f"{desc.name}: {path} schema_version must be {FRAGMENT_SCHEMA_VERSION}, "
             f"got {data.get('schema_version')!r}"
         )
+    # calibration came after schema_version 1 shipped: optional, each missing slot empty
+    calibration = data.get("calibration")
+    calibration = dict(calibration) if isinstance(calibration, dict) else {}
+    for key in CALIBRATION_SLOTS:
+        calibration.setdefault(key, "")
+    data["calibration"] = calibration
     return data
 
 
@@ -351,6 +363,12 @@ def derived_values(desc, fragment_flat, repo_root=None):
         raise GenerateError(f"{desc.name}: pairwise judge prompt missing: {pairwise}")
     pairwise_rel = Path(os.path.relpath(pairwise, root)).as_posix()
 
+    try:
+        labels = desc.get("reporting.criterion_labels") or {}
+    except Exception:  # a descriptor without reporting labels: the field names stand in
+        labels = {}
+    labels = labels if isinstance(labels, dict) else {}
+
     notes = {
         key[len("threshold_notes.") :]: value
         for key, value in fragment_flat.items()
@@ -380,6 +398,9 @@ def derived_values(desc, fragment_flat, repo_root=None):
         "criteria_count": str(len(score_fields)),
         # the quality judge's top score: every criterion at 2 (0-2 each, summed).
         "quality_max": str(2 * len(score_fields)),
+        # reporting.criterion_labels in score-field order (the field name where a type has
+        # no label): the exact line labels the LLM judges are asked to write.
+        "criterion_labels": ", ".join(str(labels.get(f, f)) for f in score_fields),
         # <stem>_quality: the per-type LLM judge (eval.thresholds names it the same way); the
         # family's stem for a member, so the judge key survives the split.
         "quality_judge": f"{eval_stem(desc)}_quality",
@@ -554,6 +575,31 @@ def _verify(desc, text):
             f"{desc.name}: eval.thresholds name judges the config does not define: "
             f"{', '.join(unknown)}"
         )
+    # an expression reward degrades to 0.0 at run time on an undefined name: catch it here
+    reward = config.get("reward") or {}
+    formula = reward.get("formula") if isinstance(reward, dict) else None
+    if isinstance(formula, str) and formula.strip() != "weighted":
+        try:
+            tree = ast.parse(formula.strip())
+        except SyntaxError as exc:
+            raise GenerateError(f"{desc.name}: reward.formula does not parse: {exc.msg}") from exc
+        assigned = {
+            t.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            for t in node.targets
+            if isinstance(t, ast.Name)
+        }
+        read = {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        missing = sorted(read - assigned - set(names) - _REWARD_FUNCS)
+        if missing:
+            raise GenerateError(
+                f"{desc.name}: reward.formula reads names that are not judges: {', '.join(missing)}"
+            )
 
 
 def render_type(desc, repo_root=None, skeleton_text=None):

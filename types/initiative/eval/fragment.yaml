@@ -59,6 +59,14 @@ quality:
       workstreams that could be planned and executed by different teams
   extra_checks: ""
 calibration:
+  why_rule: |
+    Score WHY as the pipeline's assess rubric does, by the strongest evidence present:
+    0 = no evidence, or a circular justification; 1 = a general assertion without
+    specifics (which teams, what impact); 2 = concrete evidence of impact: specific
+    pain statements from teams or stakeholders, metrics, specific incidents,
+    competitive gaps with named competitors, cost data, or a strategic mandate with a
+    clear causal chain. Take stated evidence at face value. An Initiative that honestly
+    says it has no evidence is warranted WHY 0 here.
   extra_checks: |
     Also check feasibility and alignment verdicts — are they accurate
     given the Initiative's content and any architecture context used?
@@ -150,7 +158,8 @@ threshold_notes:
     that judge's expected false (case-018). The misfiled case's recommendation
     is pinned by recommendation_consistency at 1.0 (since 2026-11-17 the flag
     and recommendation reclassify imply each other; expected_recommendation
-    reclassify on case-022 is documentary), and a review whose recommendation
+    reclassify on case-022 is graded by first_review_expectation, no threshold
+    yet), and a review whose recommendation
     is reclassify counts as flagged here even without the source or the
     sentence, so a bare reclassify on case-023 is a precision miss. Since the
     same date a classification flag also holds the item (reclassify, no

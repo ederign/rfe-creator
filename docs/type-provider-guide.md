@@ -96,6 +96,14 @@ Rules that are easy to trip:
   CI) fails with the diff when the committed file is stale, and generation refuses an unused
   fragment key, an unresolved slot or a threshold naming a judge the config does not define.
 
+- **Content vs calibration prose.** `quality.criteria` and `quality.extra_checks` are for the
+  content-only quality judge: what the item itself must do. The pipeline's own verdicts
+  (feasibility, alignment, ...) go in the optional `calibration.extra_checks`, and
+  `calibration.why_rule` restates how your type's assess rubric scores WHY, so the
+  `self_score_calibration` judge measures the pipeline against its own rubric. Both
+  `calibration` slots default to empty when the key is absent (they came after
+  `schema_version: 1` shipped).
+
 - **Data only.** Nothing executable under a descriptor root — `validate_types.py` fails on any
   `*.py`/`*.sh`/`*.bash`/`*.zsh` or shebang file there. Scripts live in `scripts/` and are invoked
   by their cwd-relative path (the working directory is the plugin root, design §3.5.1).

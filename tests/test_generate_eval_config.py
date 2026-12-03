@@ -572,7 +572,10 @@ class TestDispositions:
     def test_split_status_and_score_tolerance_documented_for_both(self):
         for t in TYPES:
             assert "{ID}-split-status.yaml" in self.cfg[t]["outputs"][1]["schema"]
-            assert "score_tolerance (int, default 1)" in self.cfg[t]["dataset"]["schema"]
+            assert (
+                "score_tolerance (int, default 1; no judge reads it"
+                in self.cfg[t]["dataset"]["schema"]
+            )
 
     def test_pr4b_judge_tightenings(self):
         # Replayed over six runs (3 rfe, 3 initiative, 127 cases): the two tightenings
@@ -619,7 +622,7 @@ class TestDispositions:
             assert "passed/failed/split/blocked/reclassify/errors/retried" in runs["schema"]
             dataset = self.cfg[t]["dataset"]["schema"]
             assert "submit/revise/split/reject/reclassify" in dataset
-            assert "No deterministic judge reads it" in dataset
+            assert "Graded by first_review_expectation" in dataset
         # the initiative's typed rule (weak alignment sets needs_attention) renders after it
         init = self.judges[MEMBER]["recommendation_consistency"]["check"]
         assert init.index("recommendation={rec}") < init.index("alignment=weak but")

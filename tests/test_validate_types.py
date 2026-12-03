@@ -246,7 +246,9 @@ def _third_type(root, name="docs"):
     }
     # The quality judge is named <type>_quality (generate_eval_config); a copied rfe_quality
     # threshold would be a gate-1 finding ("thresholds name judges the config does not define").
-    data["eval"]["thresholds"][f"{name}_quality"] = data["eval"]["thresholds"].pop("rfe_quality")
+    # rfe's own is provisional (none yet), so the third type carries one of its own.
+    data["eval"]["thresholds"].pop("rfe_quality", None)
+    data["eval"]["thresholds"][f"{name}_quality"] = {"min_mean": 7.0}
     _write_yaml(root / name / "type.yaml", data)
     # The eval fragment and pairwise prompt are gate-1 inputs since PR-4 (the fragment renders
     # with the shared skeleton; the in-sync check is CLI-only, so no committed config is needed).
