@@ -226,6 +226,10 @@ def _binding_header(entry_type, env=None):
 PROVENANCE_RUBRIC_KEYS = ("repo", "ref", "path", "source", "commit")
 # Mirror of bootstrap.sh CONTEXT_DIR: where the bootstrap vendors the assess-rfe checkout.
 ASSESS_CONTEXT_DIR = ".context/assess-rfe"
+# bootstrap.sh copies plain files (no .git) into CONTEXT_DIR and records the commit it came
+# from in the sibling ".context/assess-rfe.commit" (issue #334).
+RUBRIC_COMMIT_MARKER = "assess-rfe.commit"
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
 # The bootstrap's ad-hoc overrides of the descriptor's rubric pin (bootstrap.sh REPO_SOURCE /
 # REF_SOURCE): when either is set, the run scored against something other than the pin.
 RUBRIC_REPO_ENV = "ASSESS_RFE_REPO"
@@ -278,7 +282,7 @@ def _head_of_checkout(root):
             return None
     except OSError:
         return None
-    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    return sha if _SHA_RE.fullmatch(sha) else None
 
 
 def _plugin_commit():
@@ -370,6 +374,20 @@ def _repo_url(value):
     return _repo_url(f"https://github.com/{value}")
 
 
+def _materialized_commit(root):
+    """The commit bootstrap.sh recorded for a materialized rubric tree, or None.
+
+    The bootstrap keeps the checkout in a cache outside the workspace and copies plain
+    files into ``.context/assess-rfe`` (issue #334), writing the revision beside it as
+    ``.context/assess-rfe.commit``. Absent or malformed -> None.
+    """
+    try:
+        value = (Path(root).parent / RUBRIC_COMMIT_MARKER).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return value if _SHA_RE.fullmatch(value) else None
+
+
 def _rubric_provenance(entry_type, env=None, context_dir=None, workspace_root=None):
     """What the run scored against: the rubric the bootstrap was asked for and the checkout
     it left behind. ``repo`` and ``ref`` are the descriptor's ``pipeline.rubric`` pin unless
@@ -377,10 +395,11 @@ def _rubric_provenance(entry_type, env=None, context_dir=None, workspace_root=No
     ``source`` records (``descriptor`` or ``env``), spelled as the bootstrap spells them.
     ``commit`` is HEAD of the vendored checkout in ``context_dir`` (bootstrap.sh CONTEXT_DIR)
     when it is a git checkout of its own -- the revision the scorer read, whatever was
-    requested -- and None when there is no such checkout or git cannot say (the bootstrap
-    then proceeded with the files as they were and said so in its log). A default
-    ``context_dir`` is looked up under ``workspace_root`` (the working directory when None),
-    where the bootstrap vendored it for the workspace the artifacts belong to."""
+    requested -- else the commit the bootstrap recorded for the materialized tree (#334), and
+    None when there is neither (the bootstrap then proceeded with the files as they were and
+    said so in its log). A default ``context_dir`` is looked up under ``workspace_root`` (the
+    working directory when None), where the bootstrap vendored it for the workspace the
+    artifacts belong to."""
     if env is None:
         env = os.environ
     if context_dir is None:
@@ -400,7 +419,7 @@ def _rubric_provenance(entry_type, env=None, context_dir=None, workspace_root=No
         "ref": ref,
         "path": desc.get("pipeline.rubric.path", None),
         "source": "env" if (repo_override or ref_override) else "descriptor",
-        "commit": _head_of_checkout(context_dir),
+        "commit": _materialized_commit(context_dir) or _head_of_checkout(context_dir),
     }
 
 

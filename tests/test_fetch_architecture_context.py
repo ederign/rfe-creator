@@ -63,6 +63,31 @@ def _run(wd, cache_root, fakebin=None, **extra):
     return subprocess.run(["bash", SCRIPT], capture_output=True, text=True, env=env, cwd=str(wd))
 
 
+@pytest.fixture
+def git_shim(tmp_path, curl_shim):
+    """A git that records its calls and creates the sparse tree a clone would provide."""
+    log = tmp_path / "git.log"
+    git = curl_shim / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{log}"\n'
+        'if [ "$1" = "clone" ]; then\n'
+        "  for dest; do :; done\n"
+        f'  mkdir -p "$dest/architecture/{LATEST}" "$dest/overlays"\n'
+        f'  echo "# platform" > "$dest/architecture/{LATEST}/PLATFORM.md"\n'
+        '  echo "status: active" > "$dest/overlays/active.yaml"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "-C" ]; then\n'
+        '  dir="$2"; shift 2\n'
+        '  case "$1" in rev-parse) cd "$dir" && pwd -P ;; esac\n'
+        "fi\n"
+        "exit 0\n"
+    )
+    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    return curl_shim, log
+
+
 def test_copies_sparse_paths_without_git_metadata(wd, cache, curl_shim):
     result = _run(wd, cache, curl_shim)
     assert result.returncode == 0, result.stderr
@@ -109,3 +134,74 @@ def test_skip_bootstrap_short_circuits(wd, tmp_path):
     assert result.returncode == 0, result.stderr
     assert "skipping dependency bootstrapping" in result.stdout
     assert not (wd / ".context").exists()
+
+
+def test_a_fresh_run_clones_into_the_cache_not_the_workspace(wd, tmp_path, git_shim):
+    """The production path (#334): the clone target is the cache, never .context/."""
+    fakebin, log = git_shim
+    cache = tmp_path / "fresh-cache"
+
+    result = _run(wd, cache, fakebin)
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text().splitlines()
+    source = cache / "architecture-context"
+    assert (
+        "clone --depth 1 --filter=blob:none --sparse "
+        f"https://github.com/opendatahub-io/architecture-context {source}" in calls
+    )
+    assert not any(".context" in call for call in calls), calls
+    ctx = wd / ".context" / "architecture-context"
+    assert (ctx / "architecture" / LATEST / "PLATFORM.md").is_file()
+    assert list(ctx.rglob(".git")) == []
+
+
+def test_a_second_run_reuses_the_cache_and_pulls(wd, tmp_path, git_shim):
+    """A cached checkout is refreshed with a pull instead of cloned again."""
+    fakebin, log = git_shim
+    cache = tmp_path / "fresh-cache"
+
+    assert _run(wd, cache, fakebin).returncode == 0
+    assert _run(wd, cache, fakebin).returncode == 0
+
+    calls = log.read_text().splitlines()
+    assert sum(1 for call in calls if call.startswith("clone ")) == 1, calls
+    assert any(call.endswith(" pull --quiet") for call in calls), calls
+
+
+def test_refresh_drops_the_cached_checkout(wd, tmp_path, git_shim):
+    """RFEC_CONTEXT_REFRESH=1 is the update-deps repair: it forces a new clone."""
+    fakebin, log = git_shim
+    cache = tmp_path / "fresh-cache"
+
+    assert _run(wd, cache, fakebin).returncode == 0
+    assert _run(wd, cache, fakebin, RFEC_CONTEXT_REFRESH="1").returncode == 0
+
+    calls = log.read_text().splitlines()
+    assert sum(1 for call in calls if call.startswith("clone ")) == 2, calls
+
+
+def test_a_nested_git_in_the_cache_is_not_copied(wd, cache, curl_shim):
+    """A reused cache may hold a nested checkout under a selected path; its .git must not
+    reach the upload target."""
+    source = cache / "architecture-context"
+    os.makedirs(source / "architecture" / LATEST / ".git")
+    os.makedirs(source / "overlays" / ".git")
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 0, result.stderr
+    ctx = wd / ".context" / "architecture-context"
+    assert (ctx / "architecture" / LATEST / "PLATFORM.md").is_file()
+    assert list(ctx.rglob(".git")) == []
+
+
+def test_a_cache_inside_the_working_directory_is_refused(wd):
+    """A relative or dot-prefixed override would put the nested .git back in the target."""
+    cache = wd / ".cache"
+
+    result = _run(wd, cache)
+
+    assert result.returncode == 2
+    assert "is inside the uploaded checkout" in result.stderr
+    assert not cache.exists()

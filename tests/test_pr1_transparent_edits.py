@@ -942,7 +942,7 @@ def _update_deps_rm_targets():
     block = re.search(r"### 1\. Update assess-rfe.*?```bash\n(.*?)```", skill, re.DOTALL).group(1)
     joined = block.replace("\\\n", " ")
     lines = [ln.strip() for ln in joined.splitlines() if ln.strip()]
-    assert lines[-1] == "bash scripts/bootstrap.sh", lines
+    assert lines[-1] == "RFEC_CONTEXT_REFRESH=1 bash scripts/bootstrap.sh", lines
     assert len(lines) == 2, "step 1 is exactly: one rm, then the bootstrap"
     tokens = lines[0].split()
     assert tokens[:2] == ["rm", "-rf"]
@@ -958,8 +958,8 @@ class TestUpdateDepsCoverage:
     def test_rest_of_skill_unchanged(self):
         skill = _read(".claude/skills/rfe-creator.update-deps/SKILL.md")
         assert (
-            "rm -rf .context/architecture-context\nbash scripts/fetch-architecture-context.sh"
-            in skill
+            "rm -rf .context/architecture-context\n"
+            "RFEC_CONTEXT_REFRESH=1 bash scripts/fetch-architecture-context.sh" in skill
         )
         assert "### 3. Report" in skill
         assert "user-invocable: true" in skill

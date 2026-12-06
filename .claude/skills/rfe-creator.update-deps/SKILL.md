@@ -26,14 +26,17 @@ The removal list mirrors everything `scripts/bootstrap.sh` installs: the checkou
 rm -rf .context/assess-rfe \
   .claude/skills/assess-rfe .claude/skills/assess-initiative .claude/skills/export-rubric \
   .claude/agents/rfe-scorer.md .claude/agents/initiative-scorer.md
-bash scripts/bootstrap.sh
+RFEC_CONTEXT_REFRESH=1 bash scripts/bootstrap.sh
 ```
+
+`RFEC_CONTEXT_REFRESH=1` also drops the cached checkout outside the working directory, so a
+corrupt, foreign-owned or interrupted cache does not survive the repair.
 
 ### 2. Update architecture context
 
 ```bash
 rm -rf .context/architecture-context
-bash scripts/fetch-architecture-context.sh
+RFEC_CONTEXT_REFRESH=1 bash scripts/fetch-architecture-context.sh
 ```
 
 ### 3. Report

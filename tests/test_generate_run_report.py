@@ -2029,6 +2029,29 @@ class TestProvenanceHeader:
         rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
         assert rubric["commit"] == head
 
+    def test_a_materialized_tree_reports_the_recorded_commit(self, art_dir, tmp_path, monkeypatch):
+        """#334: .context/assess-rfe is plain files, so bootstrap records the commit it
+        copied; the report must name the revision the scorer read, not null."""
+        self._one_rfe(art_dir)
+        tree = tmp_path / ".context" / "assess-rfe"
+        tree.mkdir(parents=True)
+        head = "a" * 40
+        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text(head + "\n")
+        monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
+        rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
+        assert rubric["commit"] == head
+
+    def test_a_malformed_commit_marker_is_ignored(self, art_dir, tmp_path, monkeypatch):
+        self._one_rfe(art_dir)
+        tree = tmp_path / ".context" / "assess-rfe"
+        tree.mkdir(parents=True)
+        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text("not-a-sha\n")
+        monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
+        assert (
+            build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]["commit"]
+            is None
+        )
+
     def test_a_rubric_directory_inside_another_repo_is_not_given_that_repos_commit(
         self, art_dir, tmp_path, monkeypatch
     ):

@@ -272,7 +272,9 @@ CONTEXT_DIR=".context/assess-rfe"
 # are copied into CONTEXT_DIR, without Git metadata. fullsend >= 0.58.0 rejects a target
 # checkout containing a nested .git directory before upload, and a shallow partial clone
 # cannot ride along as a submodule either (issue #334). The cache persists between runs,
-# so repeated runs clone once. RFEC_CONTEXT_CACHE overrides the location (tests, CI).
+# so repeated runs clone once. RFEC_CONTEXT_CACHE overrides the location (tests, CI). No
+# shared /tmp fallback: a predictable path another user can plant would turn the cache into
+# an attack surface for the scripts that read and execute its files.
 if [ -n "${RFEC_CONTEXT_CACHE:-}" ]; then
   CACHE_ROOT="$RFEC_CONTEXT_CACHE"
 elif [ -n "${XDG_CACHE_HOME:-}" ]; then
@@ -280,9 +282,56 @@ elif [ -n "${XDG_CACHE_HOME:-}" ]; then
 elif [ -n "${HOME:-}" ]; then
   CACHE_ROOT="$HOME/.cache/rfe-creator"
 else
-  CACHE_ROOT="${TMPDIR:-/tmp}/rfe-creator-cache"
+  echo "ERROR: cannot locate a user cache directory (HOME and XDG_CACHE_HOME are unset)" >&2
+  echo "       Set RFEC_CONTEXT_CACHE to a path outside the working directory." >&2
+  exit 2
 fi
-SOURCE_DIR="$CACHE_ROOT/assess-rfe"
+WORK_DIR="$(pwd -P)"
+case "$CACHE_ROOT" in
+  /*) ;;
+  *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
+esac
+CACHE_REAL="$(cd "$CACHE_ROOT" 2>/dev/null && pwd -P)" || CACHE_REAL="$CACHE_ROOT"
+# The cache must stay outside everything the upload carries: the working directory, the
+# fullsend target when the host sets one, and the enclosing repository.
+GUARD_ROOTS=("$WORK_DIR")
+if [ -n "${TARGET_REPO_DIR:-}" ] && [ -d "$TARGET_REPO_DIR" ]; then
+  GUARD_ROOTS+=("$(cd "$TARGET_REPO_DIR" && pwd -P)")
+fi
+if GIT_TOP="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$GIT_TOP" ]; then
+  GUARD_ROOTS+=("$(cd "$GIT_TOP" && pwd -P)")
+fi
+for root in "${GUARD_ROOTS[@]}"; do
+  case "$CACHE_REAL/" in
+    "$root/"*)
+      echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
+      echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
+      exit 2
+      ;;
+  esac
+done
+# Resolved per repository below, once ASSESS_REPO is known.
+SOURCE_DIR=""
+
+# Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
+# the pin and the materialization. mkdir is atomic and portable where flock is not.
+acquire_cache_lock() {
+  local waited=0
+  mkdir -p "$CACHE_ROOT"
+  while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
+    waited=$((waited + 1))
+    if [ "$waited" -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
+      echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  CACHE_LOCK_HELD=1
+}
+release_cache_lock() {
+  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rmdir "$CACHE_LOCK" 2>/dev/null
+  return 0
+}
 
 # A checkout is what git accepts AND whose top level is SOURCE_DIR itself. Without the
 # containment check, a plain SOURCE_DIR makes git discover the enclosing repository
@@ -409,9 +458,26 @@ else
   REF_SOURCE="types/$PIPELINE_TYPE/type.yaml pipeline.rubric.ref"
 fi
 
+# Key the cache by the resolved repository, so an ad-hoc ASSESS_RFE_REPO run cannot inherit
+# a checkout of the descriptor's repository (or fail on a pin only the other one has). The
+# key is a hash: a repository URL may carry a credential, and the path must not.
+if ! SOURCE_KEY="$(printf '%s' "$ASSESS_REPO" | git hash-object --stdin)"; then
+  echo "ERROR: git is required to key the dependency cache" >&2
+  exit 1
+fi
+SOURCE_DIR="$CACHE_ROOT/assess-rfe-$SOURCE_KEY"
+
+CACHE_LOCK="$CACHE_ROOT/.lock.assess-rfe"
+CACHE_LOCK_HELD=0
+acquire_cache_lock
+trap release_cache_lock EXIT
+if [ -n "${RFEC_CONTEXT_REFRESH:-}" ] && [ -d "$SOURCE_DIR" ]; then
+  echo "refreshing assess-rfe cache at $SOURCE_DIR"
+  rm -rf -- "$SOURCE_DIR"
+fi
+
 if [ ! -d "$SOURCE_DIR" ]; then
   echo "cloning assess-rfe from $ASSESS_REPO ($REPO_SOURCE)"
-  mkdir -p "$CACHE_ROOT"
   git clone "$ASSESS_REPO" "$SOURCE_DIR" 2>&1
 fi
 
@@ -436,12 +502,14 @@ pin_is_commit() {
   case "$id" in "$1"*) return 0 ;; *) return 1 ;; esac
 }
 
-GIT_ERR="$(gitc rev-parse --git-dir 2>&1 >/dev/null)"
-if [ -e "$SOURCE_DIR/.git" ] && ! is_own_checkout; then
+CHECKOUT_OWNED=0
+is_own_checkout && CHECKOUT_OWNED=1
+if [ "$CHECKOUT_OWNED" -eq 0 ] && [ -e "$SOURCE_DIR/.git" ]; then
   # Present but unusable (another UID, an unreadable .git): the vendored files
   # are still there, so keep the pre-pin behaviour — use them, say why.
+  GIT_ERR="$(gitc rev-parse --git-dir 2>&1 >/dev/null)"
   echo "WARN: git cannot operate on $SOURCE_DIR (${GIT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
-elif ! is_own_checkout; then
+elif [ "$CHECKOUT_OWNED" -eq 0 ]; then
   echo "WARN: $SOURCE_DIR is not a git checkout; the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced" >&2
 else
   HEAD_SHA="$(gitc rev-parse HEAD 2>/dev/null)" || HEAD_SHA=""
@@ -492,13 +560,34 @@ fi
 # in the cache: fullsend >= 0.58.0 rejects a target checkout containing a nested .git
 # directory before upload (#334). The directory is replaced wholesale, so a nested
 # checkout an older run left behind cannot survive into the upload. A checkout git
-# cannot operate on (another UID) is copied as found, minus its Git metadata.
-rm -rf -- "$CONTEXT_DIR"
-mkdir -p -- "$CONTEXT_DIR"
-if is_own_checkout; then
-  git -C "$SOURCE_DIR" archive --format=tar HEAD | tar -xf - -C "$CONTEXT_DIR"
-elif [ -d "$SOURCE_DIR" ]; then
-  (cd "$SOURCE_DIR" && tar -cf - --exclude=.git .) | tar -xf - -C "$CONTEXT_DIR"
+# cannot operate on (another UID) is copied as found, minus its Git metadata. When no
+# source is available (the clone failed, an offline run), a tree already vendored here
+# is kept, with any nested Git metadata stripped: destroying it would leave the run with
+# nothing to fall back to.
+if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
+  rm -rf -- "$CONTEXT_DIR"
+  mkdir -p -- "$CONTEXT_DIR"
+  # One export pipeline: tracked files at HEAD for an owned checkout, everything but .git
+  # for a plain directory. Either way the destination never receives Git metadata.
+  if [ "$CHECKOUT_OWNED" -eq 1 ]; then
+    export_cmd=(git -C "$SOURCE_DIR" archive --format=tar HEAD)
+  else
+    export_cmd=(tar -C "$SOURCE_DIR" -cf - --exclude=.git .)
+  fi
+  if ! ( set -o pipefail; "${export_cmd[@]}" | tar -xf - -C "$WORK_DIR/$CONTEXT_DIR" ); then
+    echo "ERROR: could not materialize assess-rfe from $SOURCE_DIR" >&2
+    exit 1
+  fi
+  # Record the commit beside the vendored tree (not inside it, so it stays pristine) for
+  # the run report's provenance (AISDLC-193): .context/assess-rfe.commit.
+  if [ "$CHECKOUT_OWNED" -eq 1 ] && [ -n "${HEAD_SHA:-}" ]; then
+    printf '%s\n' "$HEAD_SHA" > "$WORK_DIR/$CONTEXT_DIR.commit"
+  fi
+elif [ -d "$CONTEXT_DIR" ]; then
+  echo "WARN: no cached assess-rfe checkout at $SOURCE_DIR; keeping the existing $CONTEXT_DIR as is" >&2
+  find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+else
+  mkdir -p -- "$CONTEXT_DIR"
 fi
 
 # Validate that the rubric file exists after cloning

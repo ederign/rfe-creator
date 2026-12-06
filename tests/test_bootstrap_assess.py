@@ -9,6 +9,7 @@ initiative-scorer agent used to exit 0 here, and the failure surfaced much
 later as wait-for-wave returning exit 3 forever with nothing to diagnose.
 """
 
+import functools
 import os
 import re
 import shutil
@@ -38,6 +39,26 @@ FAMILIES_ROOT = os.path.join(REPO_ROOT, "tests", "fixtures", "type-families")
 FAMILY_RUBRIC = ".claude/skills/rfe-review/prompts/review-agent.md"  # brief pipeline.rubric.path
 SKIP_LINE = "RFE_SKIP_BOOTSTRAP set - skipping dependency bootstrapping step\n"
 
+# The descriptor's pipeline.rubric.repo, both types': the cache directory is keyed by it.
+DEFAULT_ASSESS_REPO = "https://github.com/fullsend-ai/assess-rfe"
+
+
+@functools.lru_cache(maxsize=None)
+def _cache_key(url):
+    """The key bootstrap.sh derives from the resolved repository URL."""
+    return subprocess.run(
+        ["git", "hash-object", "--stdin"],
+        input=url,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _source_dir(cache_root, url):
+    """The cached assess-rfe checkout bootstrap.sh uses under ``cache_root``."""
+    return Path(cache_root) / ("assess-rfe-" + _cache_key(url))
+
 
 def _touch(path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -52,8 +73,8 @@ def fake_checkout(tmp_path, monkeypatch):
     The cache directory is present and is not a git checkout, so the bootstrap
     warns and copies it as found, which never touches the network.
     """
-    cache = tmp_path / "cache"
-    ctx = cache / "assess-rfe"
+    cache = tmp_path.parent / (tmp_path.name + "-cache")
+    ctx = _source_dir(cache, DEFAULT_ASSESS_REPO)
     os.makedirs(ctx)
     monkeypatch.setenv("RFEC_CONTEXT_CACHE", str(cache))
     orig = os.getcwd()
@@ -292,6 +313,25 @@ class TestTypeValidation:
         _, stderr, rc = _run("--initiative")
         assert rc == 2
         assert "unknown argument" in stderr
+
+    def test_a_cache_inside_the_working_directory_is_refused(self, tmp_path):
+        """A relative or dot-prefixed override would put the nested .git back in the target."""
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("RFE_SKIP_BOOTSTRAP", "RFEC_CONTEXT_CACHE", "ASSESS_RFE_REF")
+        }
+        env["RFEC_CONTEXT_CACHE"] = str(tmp_path / ".cache")
+        result = subprocess.run(
+            ["bash", SCRIPT, "--type", "rfe"],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(tmp_path),
+        )
+        assert result.returncode == 2, result.stderr
+        assert "is inside the uploaded checkout" in result.stderr
+        assert not (tmp_path / ".cache").exists()
 
     def test_skip_bootstrap_still_short_circuits(self, fake_checkout):
         """RFE_SKIP_BOOTSTRAP wins over validation — offline runs stay possible."""
@@ -840,10 +880,16 @@ class TestRubricPin:
         yield wd
         os.chdir(orig)
 
-    @staticmethod
-    def _source(workdir):
-        """The cached assess-rfe checkout the bootstrap pins and copies from."""
-        return Path(workdir).parent / "cache" / "assess-rfe"
+    @classmethod
+    def _source(cls, workdir, url=None):
+        """The cached assess-rfe checkout the bootstrap pins and copies from: keyed by the
+        repository, or the single cached checkout when the test does not name one."""
+        base = Path(workdir).parent / "cache"
+        if url is not None:
+            return _source_dir(base, url)
+        matches = sorted(base.glob("assess-rfe*"))
+        assert len(matches) == 1, matches
+        return matches[0]
 
     def _env(self, drop_in_root, repo_url, pin, descriptor_repo=None, **extra):
         """The bootstrap's environment for a drop-in `memo` type pinned at ``pin``. By default
@@ -914,7 +960,7 @@ class TestRubricPin:
     def test_cached_checkout_is_moved_to_the_pin(self, workdir, drop_in_root, assess_repo):
         """The second run of the day: the clone exists at the other commit."""
         url, first, second = assess_repo
-        source = self._source(workdir)
+        source = self._source(workdir, url)
         os.makedirs(source.parent, exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, str(source)], check=True)
         assert self._git(self._source(workdir), "rev-parse", "HEAD") == second
@@ -949,6 +995,18 @@ class TestRubricPin:
         assert "cloning assess-rfe from" not in second_run.stdout
         assert "already checked out" in second_run.stdout
 
+    def test_refresh_drops_the_cached_checkout(self, workdir, drop_in_root, assess_repo):
+        """RFEC_CONTEXT_REFRESH=1 is the update-deps repair: the next run clones again."""
+        url, first, second = assess_repo
+        assert self._run(self._env(drop_in_root, url, first)).returncode == 0
+
+        result = self._run(self._env(drop_in_root, url, first, RFEC_CONTEXT_REFRESH="1"))
+
+        assert result.returncode == 0, result.stderr
+        assert "refreshing assess-rfe cache" in result.stdout
+        assert "cloning assess-rfe from" in result.stdout
+        assert self._git(self._source(workdir), "rev-parse", "HEAD") == first
+
     def test_an_old_nested_checkout_under_context_is_replaced(
         self, workdir, drop_in_root, assess_repo
     ):
@@ -963,6 +1021,50 @@ class TestRubricPin:
         assert not (stale / ".git").exists()
         assert not (stale / "stale.txt").exists()
         assert (stale / RFE_RUBRIC).is_file()
+
+    def test_a_cache_is_keyed_by_repository(self, workdir, tmp_path, drop_in_root, assess_repo):
+        """A shared cache must not satisfy an ad-hoc run that asked for another repository:
+        the two checkouts live under different keys, each with its own origin."""
+        url, first, second = assess_repo
+        assert self._run(self._env(drop_in_root, url, first)).returncode == 0
+        mirror = tmp_path / "mirror"
+        subprocess.run(["git", "clone", "-q", "--bare", url, str(mirror)], check=True)
+        mirror_url = f"file://{mirror}"
+
+        result = self._run(self._env(drop_in_root, url, first, ASSESS_RFE_REPO=mirror_url))
+
+        assert result.returncode == 0, result.stderr
+        assert self._git(self._source(workdir, url), "remote", "get-url", "origin") == url
+        assert (
+            self._git(self._source(workdir, mirror_url), "remote", "get-url", "origin")
+            == mirror_url
+        )
+        assert self._source(workdir, url) != self._source(workdir, mirror_url)
+
+    def test_a_failed_clone_keeps_an_existing_vendored_tree(self, workdir):
+        """An offline run in a workspace vendored by the previous release must not lose it:
+        the clone fails, the kept tree is used, and any nested .git is stripped (#334)."""
+        stale = workdir / ".context" / "assess-rfe"
+        _touch(str(stale / RFE_RUBRIC))
+        _touch(str(stale / "agents" / "rfe-scorer.md"))
+        os.makedirs(stale / ".git")
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("ASSESS_RFE_REF", "ASSESS_RFE_REPO", "RFE_SKIP_BOOTSTRAP")
+        }
+        env["RFEC_CONTEXT_CACHE"] = str(workdir.parent / "absent-cache")
+        env["ASSESS_RFE_REPO"] = "file:///nonexistent/assess-rfe"
+
+        result = subprocess.run(
+            ["bash", SCRIPT, "--type", "rfe"], capture_output=True, text=True, env=env
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert "keeping the existing .context/assess-rfe as is" in result.stderr
+        assert not (stale / ".git").exists()
+        assert (stale / RFE_RUBRIC).is_file()
+        assert (workdir / ".claude" / "agents" / "rfe-scorer.md").is_file()
 
     def test_env_override_wins_over_the_pin(self, workdir, drop_in_root, assess_repo):
         url, first, second = assess_repo
@@ -988,7 +1090,7 @@ class TestRubricPin:
         assert "types/memo/type.yaml pipeline.rubric.ref" in result.stderr
 
     def _clone_at(self, url, sha):
-        source = str(self._source(Path.cwd()))
+        source = str(self._source(Path.cwd(), url))
         os.makedirs(os.path.dirname(source), exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, source], check=True)
         subprocess.run(["git", "-C", source, "checkout", "-q", "--detach", sha], check=True)
@@ -1126,7 +1228,7 @@ class TestRubricPin:
         repo = url[len("file://") :]
         tag = first[:4]
         subprocess.run(["git", "-C", repo, "tag", tag, first], check=True)
-        source = str(self._source(workdir))
+        source = str(self._source(workdir, url))
         os.makedirs(os.path.dirname(source), exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, source], check=True)
         subprocess.run(["git", "-C", source, "checkout", "-q", "--detach", first], check=True)
@@ -1151,7 +1253,8 @@ class TestRubricPin:
         """Review finding 3: a worktree's .git is a file; it is a git checkout all the same."""
         url, first, second = assess_repo
         repo = url[len("file://") :]
-        os.makedirs(self._source(workdir).parent)
+        source = self._source(workdir, url)
+        os.makedirs(source.parent)
         subprocess.run(
             [
                 "git",
@@ -1161,17 +1264,17 @@ class TestRubricPin:
                 "add",
                 "-q",
                 "--detach",
-                str(self._source(workdir)),
+                str(source),
                 second,
             ],
             check=True,
         )
-        assert (self._source(workdir) / ".git").is_file()
+        assert (source / ".git").is_file()
         try:
             result = self._run(self._env(drop_in_root, url, first))
             assert result.returncode == 0, result.stderr
             assert "not a git checkout" not in result.stderr
-            assert self._git(self._source(workdir), "rev-parse", "HEAD") == first
+            assert self._git(source, "rev-parse", "HEAD") == first
         finally:
             subprocess.run(
                 [
@@ -1181,7 +1284,7 @@ class TestRubricPin:
                     "worktree",
                     "remove",
                     "--force",
-                    str(self._source(workdir)),
+                    str(source),
                 ]
             )
 

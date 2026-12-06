@@ -620,8 +620,9 @@ descriptor` when nothing is overridden), D11; the snapshot header keys are defer
 `provenance:` header — `pipeline_version` (the plugin manifest's), `pipeline_commit` (the
 checkout's HEAD, `null` outside a git checkout) and the `rubric` that judged the run — `repo`,
 `ref` and `path` from `pipeline.rubric` unless the bootstrap's `ASSESS_RFE_REPO` / `ASSESS_RFE_REF`
-overrides were set (`source: descriptor` or `env`), plus `commit`, HEAD of the vendored
-`.context/assess-rfe` checkout when it is one (`null` otherwise) — so a rubric or descriptor
+overrides were set (`source: descriptor` or `env`), plus `commit`, the revision the scorer
+read — HEAD of the vendored `.context/assess-rfe` checkout when it is one, else the commit the
+bootstrap recorded for the materialized (Git-metadata-free) tree (`null` otherwise) — so a rubric or descriptor
 change can be told apart from a model change from the report alone. Neither header bumps `report_schema_version`.
 
 **Trust boundary, restated.** The writers read `RFE_CREATOR_BINDING_<TYPE>_*` only — in a

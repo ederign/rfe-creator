@@ -3302,7 +3302,9 @@ class TestManifestsAndDocs:
             expected.add(f".claude/agents/{c.pipe['scorer_agent']}.md")
         text = read(".claude/skills/rfe-creator.update-deps/SKILL.md")
         rm_block = re.search(
-            r"rm -rf \.context/assess-rfe(.*?)\nbash scripts/bootstrap\.sh", text, re.S
+            r"rm -rf \.context/assess-rfe(.*?)\n(?:[A-Z_]+=\S+ )?bash scripts/bootstrap\.sh",
+            text,
+            re.S,
         ).group(0)
         removed = set(re.findall(r"(\.(?:context|claude)/\S+)", rm_block))
         pin(

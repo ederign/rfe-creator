@@ -15,6 +15,9 @@ if [ -n "${RFE_SKIP_BOOTSTRAP:-}" ]; then
 fi
 
 CONTEXT_DIR=".context/architecture-context"
+# The cache persists between runs, so repeated runs clone once. RFEC_CONTEXT_CACHE overrides
+# the location (tests, CI). No shared /tmp fallback: a predictable path another user can plant
+# would be copied into the workspace.
 if [ -n "${RFEC_CONTEXT_CACHE:-}" ]; then
   CACHE_ROOT="$RFEC_CONTEXT_CACHE"
 elif [ -n "${XDG_CACHE_HOME:-}" ]; then
@@ -22,10 +25,59 @@ elif [ -n "${XDG_CACHE_HOME:-}" ]; then
 elif [ -n "${HOME:-}" ]; then
   CACHE_ROOT="$HOME/.cache/rfe-creator"
 else
-  CACHE_ROOT="${TMPDIR:-/tmp}/rfe-creator-cache"
+  echo "ERROR: cannot locate a user cache directory (HOME and XDG_CACHE_HOME are unset)" >&2
+  echo "       Set RFEC_CONTEXT_CACHE to a path outside the working directory." >&2
+  exit 2
 fi
+# The cache must stay outside everything the upload carries: the working directory, the
+# fullsend target when the host sets one, and the enclosing repository.
+WORK_DIR="$(pwd -P)"
+case "$CACHE_ROOT" in
+  /*) ;;
+  *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
+esac
+CACHE_REAL="$(cd "$CACHE_ROOT" 2>/dev/null && pwd -P)" || CACHE_REAL="$CACHE_ROOT"
+GUARD_ROOTS=("$WORK_DIR")
+if [ -n "${TARGET_REPO_DIR:-}" ] && [ -d "$TARGET_REPO_DIR" ]; then
+  GUARD_ROOTS+=("$(cd "$TARGET_REPO_DIR" && pwd -P)")
+fi
+if GIT_TOP="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$GIT_TOP" ]; then
+  GUARD_ROOTS+=("$(cd "$GIT_TOP" && pwd -P)")
+fi
+for root in "${GUARD_ROOTS[@]}"; do
+  case "$CACHE_REAL/" in
+    "$root/"*)
+      echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
+      echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
+      exit 2
+      ;;
+  esac
+done
+REPO_SLUG="opendatahub-io/architecture-context"
 SOURCE_DIR="$CACHE_ROOT/architecture-context"
-REPO_URL="https://github.com/opendatahub-io/architecture-context"
+REPO_URL="https://github.com/$REPO_SLUG"
+
+# Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
+# the sparse checkout and the materialization. mkdir is atomic and portable where flock is not.
+CACHE_LOCK="$CACHE_ROOT/.lock.architecture-context"
+CACHE_LOCK_HELD=0
+acquire_cache_lock() {
+  local waited=0
+  mkdir -p "$CACHE_ROOT"
+  while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
+    waited=$((waited + 1))
+    if [ "$waited" -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
+      echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  CACHE_LOCK_HELD=1
+}
+release_cache_lock() {
+  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rmdir "$CACHE_LOCK" 2>/dev/null
+  return 0
+}
 
 # A checkout is what git accepts AND whose top level is SOURCE_DIR itself. Without the
 # containment check, a plain SOURCE_DIR makes git discover the enclosing repository
@@ -36,11 +88,18 @@ is_own_checkout() {
   [ "$(cd "$SOURCE_DIR" 2>/dev/null && pwd -P)" = "$(cd "$top" 2>/dev/null && pwd -P)" ]
 }
 
-LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
+LATEST=$(curl -sL "https://api.github.com/repos/$REPO_SLUG/contents/architecture" | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
 
 if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
   echo "Could not detect latest architecture version"
   exit 1
+fi
+
+acquire_cache_lock
+trap release_cache_lock EXIT
+if [ -n "${RFEC_CONTEXT_REFRESH:-}" ] && [ -d "$SOURCE_DIR" ]; then
+  echo "refreshing architecture-context cache at $SOURCE_DIR"
+  rm -rf -- "$SOURCE_DIR"
 fi
 
 if [ -d "$SOURCE_DIR" ] && is_own_checkout; then
@@ -49,7 +108,6 @@ if [ -d "$SOURCE_DIR" ] && is_own_checkout; then
 elif [ -d "$SOURCE_DIR" ]; then
   echo "WARN: $SOURCE_DIR is not a git checkout; using it as found" >&2
 else
-  mkdir -p "$CACHE_ROOT"
   git clone --depth 1 --filter=blob:none --sparse "$REPO_URL" "$SOURCE_DIR"
   git -C "$SOURCE_DIR" sparse-checkout set "architecture/$LATEST" "overlays"
 fi
@@ -60,13 +118,19 @@ if [ ! -d "$SOURCE_DIR/architecture/$LATEST" ]; then
 fi
 
 # Replace the vendored copy wholesale so a nested checkout (or stale version) left by an
-# older run cannot survive into the upload.
-rm -rf -- "$CONTEXT_DIR"
-mkdir -p -- "$CONTEXT_DIR/architecture"
-cp -R "$SOURCE_DIR/architecture/$LATEST" "$CONTEXT_DIR/architecture/"
-if [ -d "$SOURCE_DIR/overlays" ]; then
-  cp -R "$SOURCE_DIR/overlays" "$CONTEXT_DIR/overlays"
+# older run cannot survive into the upload, and export the selected paths in one pass with
+# .git excluded (a reused cache may hold an untracked nested checkout under them).
+copy_paths=("architecture/$LATEST")
+[ -d "$SOURCE_DIR/overlays" ] && copy_paths+=("overlays")
+if ! rm -rf -- "$CONTEXT_DIR" \
+  || ! mkdir -p -- "$CONTEXT_DIR" \
+  || ! ( set -o pipefail; tar -C "$SOURCE_DIR" -cf - --exclude=.git "${copy_paths[@]}" | tar -xf - -C "$WORK_DIR/$CONTEXT_DIR" ); then
+  echo "ERROR: could not materialize the architecture context into $CONTEXT_DIR" >&2
+  exit 1
 fi
 
-echo "$LATEST" > "$CONTEXT_DIR/LATEST_VERSION"
+echo "$LATEST" > "$CONTEXT_DIR/LATEST_VERSION" || {
+  echo "ERROR: could not write $CONTEXT_DIR/LATEST_VERSION" >&2
+  exit 1
+}
 echo "Architecture context ready: $CONTEXT_DIR/architecture/$LATEST"
