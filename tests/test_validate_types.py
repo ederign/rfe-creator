@@ -709,7 +709,7 @@ class TestPerTypeGate:
         )
         assert len(hits) == 1 and len(report.findings) == 1, report.lines()
         assert hits[0].types == frozenset({"rfe", MEMBER})
-        assert "bootstrap.sh keeps one checkout per repo" in hits[0].message
+        assert "a run materializes one tree at .context/assess-rfe" in hits[0].message
 
     @pytest.mark.parametrize(
         "spelling",
@@ -752,7 +752,7 @@ class TestPerTypeGate:
         assert hits[0].types == frozenset({"rfe", MEMBER})
         assert "fullsend-ai/assess-rfe (initiative-rhaistrat)" in hits[0].message
         assert "other-org/other-rubrics (rfe)" in hits[0].message
-        assert "needs bootstrap support" in hits[0].message
+        assert "needs a single-tree materialization policy" in hits[0].message
 
     def test_userinfo_in_a_repo_url_reaches_no_finding(self, types_copy):
         """No Sensitive Data In Logs: a credential in the URL is neither part of the rule-6 key

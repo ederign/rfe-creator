@@ -291,10 +291,21 @@ case "$CACHE_ROOT" in
   /*) ;;
   *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
 esac
-CACHE_REAL="$(cd "$CACHE_ROOT" 2>/dev/null && pwd -P)" || CACHE_REAL="$CACHE_ROOT"
-# The cache must stay outside everything the upload carries: the working directory, the
-# fullsend target when the host sets one, and the enclosing repository.
-GUARD_ROOTS=("$WORK_DIR")
+# Resolve symlinks and ".." through the nearest existing ancestor: the cache may not
+# exist yet, and a textual prefix match would miss a path that resolves inside the target.
+resolve_path() {
+  local p="$1" suffix=""
+  while [ ! -d "$p" ]; do
+    suffix="/$(basename "$p")$suffix"
+    p="$(dirname "$p")"
+  done
+  printf '%s%s' "$(cd "$p" && pwd -P)" "$suffix"
+}
+CACHE_REAL="$(resolve_path "$CACHE_ROOT")"
+# The cache must stay outside the upload target: the fullsend target when the host sets
+# one, and the enclosing repository. A local run in a plain directory has no upload, so
+# it is not guarded (the default cache may sit under $HOME there).
+GUARD_ROOTS=()
 if [ -n "${TARGET_REPO_DIR:-}" ] && [ -d "$TARGET_REPO_DIR" ]; then
   GUARD_ROOTS+=("$(cd "$TARGET_REPO_DIR" && pwd -P)")
 fi
@@ -314,22 +325,39 @@ done
 SOURCE_DIR=""
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
-# the pin and the materialization. mkdir is atomic and portable where flock is not.
+# the pin and the materialization. mkdir is atomic and portable where flock is not; the
+# holder's pid makes a lock left by a killed run reclaimable instead of a 10-minute hang.
 acquire_cache_lock() {
-  local waited=0
-  mkdir -p "$CACHE_ROOT"
+  local waited=0 holder=""
+  if ! mkdir -p "$CACHE_ROOT"; then
+    echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
+    exit 1
+  fi
+  chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
     if [ "$waited" -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
       echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
       exit 1
     fi
+    holder=""
+    [ -f "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid $holder)" >&2
+      rm -rf -- "$CACHE_LOCK"
+      continue
+    elif [ -z "$holder" ] && [ "$waited" -ge 5 ]; then
+      # No usable holder recorded: the creator died before or while writing the pid.
+      rm -rf -- "$CACHE_LOCK"
+      continue
+    fi
     sleep 1
   done
+  printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null || true
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
-  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rmdir "$CACHE_LOCK" 2>/dev/null
+  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rm -rf -- "$CACHE_LOCK"
   return 0
 }
 
@@ -460,14 +488,18 @@ fi
 
 # Key the cache by the resolved repository, so an ad-hoc ASSESS_RFE_REPO run cannot inherit
 # a checkout of the descriptor's repository (or fail on a pin only the other one has). The
-# key is a hash: a repository URL may carry a credential, and the path must not.
-if ! SOURCE_KEY="$(printf '%s' "$ASSESS_REPO" | git hash-object --stdin)"; then
-  echo "ERROR: git is required to key the dependency cache" >&2
-  exit 1
+# key is a hash: a repository URL may carry a credential, and the path must not. Without git
+# (an offline container with a tree already vendored) fall back to the unkeyed directory.
+if SOURCE_KEY="$(printf '%s' "$ASSESS_REPO" | git hash-object --stdin 2>/dev/null)" \
+  && [ -n "$SOURCE_KEY" ]; then
+  SOURCE_DIR="$CACHE_ROOT/assess-rfe-$SOURCE_KEY"
+else
+  echo "WARN: git is unavailable; using the unkeyed dependency cache" >&2
+  SOURCE_KEY=""
+  SOURCE_DIR="$CACHE_ROOT/assess-rfe"
 fi
-SOURCE_DIR="$CACHE_ROOT/assess-rfe-$SOURCE_KEY"
 
-CACHE_LOCK="$CACHE_ROOT/.lock.assess-rfe"
+CACHE_LOCK="$CACHE_ROOT/.lock.assess-rfe${SOURCE_KEY:+-$SOURCE_KEY}"
 CACHE_LOCK_HELD=0
 acquire_cache_lock
 trap release_cache_lock EXIT
@@ -563,13 +595,17 @@ fi
 # cannot operate on (another UID) is copied as found, minus its Git metadata. When no
 # source is available (the clone failed, an offline run), a tree already vendored here
 # is kept, with any nested Git metadata stripped: destroying it would leave the run with
-# nothing to fall back to.
+# nothing to fall back to. The provenance marker is cleared first: it is rewritten only
+# when the files came from a readable HEAD, so a branch that does not write it (a kept
+# tree, a plain source) cannot leave a stale commit naming a revision nobody read.
+rm -f -- "$WORK_DIR/$CONTEXT_DIR.commit"
 if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
   rm -rf -- "$CONTEXT_DIR"
   mkdir -p -- "$CONTEXT_DIR"
   # One export pipeline: tracked files at HEAD for an owned checkout, everything but .git
-  # for a plain directory. Either way the destination never receives Git metadata.
-  if [ "$CHECKOUT_OWNED" -eq 1 ]; then
+  # otherwise (a plain directory, or an owned checkout whose HEAD is unreadable — the
+  # WARN path above promises to use its files as found). Neither carries Git metadata.
+  if [ "$CHECKOUT_OWNED" -eq 1 ] && [ -n "${HEAD_SHA:-}" ]; then
     export_cmd=(git -C "$SOURCE_DIR" archive --format=tar HEAD)
   else
     export_cmd=(tar -C "$SOURCE_DIR" -cf - --exclude=.git .)
@@ -585,7 +621,15 @@ if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
   fi
 elif [ -d "$CONTEXT_DIR" ]; then
   echo "WARN: no cached assess-rfe checkout at $SOURCE_DIR; keeping the existing $CONTEXT_DIR as is" >&2
+  # A legacy kept tree may still be a checkout: read its HEAD before stripping .git, so
+  # the report can name the revision the scorer reads.
+  KEPT_COMMIT=""
+  if KEPT_TOP="$(git -C "$CONTEXT_DIR" rev-parse --show-toplevel 2>/dev/null)" \
+    && [ "$(cd "$CONTEXT_DIR" 2>/dev/null && pwd -P)" = "$(cd "$KEPT_TOP" 2>/dev/null && pwd -P)" ]; then
+    KEPT_COMMIT="$(git -C "$CONTEXT_DIR" rev-parse HEAD 2>/dev/null)" || KEPT_COMMIT=""
+  fi
   find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+  [ -z "$KEPT_COMMIT" ] || printf '%s\n' "$KEPT_COMMIT" > "$WORK_DIR/$CONTEXT_DIR.commit"
 else
   mkdir -p -- "$CONTEXT_DIR"
 fi

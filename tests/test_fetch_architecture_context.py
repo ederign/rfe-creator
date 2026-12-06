@@ -200,7 +200,7 @@ def test_a_cache_inside_the_working_directory_is_refused(wd):
     """A relative or dot-prefixed override would put the nested .git back in the target."""
     cache = wd / ".cache"
 
-    result = _run(wd, cache)
+    result = _run(wd, cache, TARGET_REPO_DIR=str(wd))
 
     assert result.returncode == 2
     assert "is inside the uploaded checkout" in result.stderr

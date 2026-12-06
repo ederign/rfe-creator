@@ -1551,10 +1551,9 @@ def cross_type_findings(registry, env):
         )
         cross(
             f"external rubric repositories differ across types: {detail} — "
-            "bootstrap.sh keeps one checkout (.context/assess-rfe), cloned from "
-            "the descriptor's pipeline.rubric.repo, so a second external rubric repository "
-            "needs bootstrap support (a checkout per repository) before a descriptor may "
-            "name it",
+            "a run materializes one tree at .context/assess-rfe from the descriptor's "
+            "pipeline.rubric.repo, so a second external rubric repository needs a "
+            "single-tree materialization policy first",
             [n for names in repos_by_key.values() for n in names],
         )
     for repo, by_ref in sorted(refs_by_repo.items()):
@@ -1563,7 +1562,7 @@ def cross_type_findings(registry, env):
         detail = "; ".join(f"{ref} ({_fmt_types(names)})" for ref, names in sorted(by_ref.items()))
         cross(
             f"pipeline.rubric.ref differs across the types sharing rubric repo {repo!r}: "
-            f"{detail} — bootstrap.sh keeps one checkout per repo and can honour "
+            f"{detail} — a run materializes one tree at .context/assess-rfe, so it can honour "
             "one pin",
             [n for names in by_ref.values() for n in names],
         )

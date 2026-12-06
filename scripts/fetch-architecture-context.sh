@@ -29,15 +29,25 @@ else
   echo "       Set RFEC_CONTEXT_CACHE to a path outside the working directory." >&2
   exit 2
 fi
-# The cache must stay outside everything the upload carries: the working directory, the
-# fullsend target when the host sets one, and the enclosing repository.
+# The cache must stay outside the upload target: the fullsend target when the host sets
+# one, and the enclosing repository. A local run in a plain directory has no upload.
 WORK_DIR="$(pwd -P)"
 case "$CACHE_ROOT" in
   /*) ;;
   *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
 esac
-CACHE_REAL="$(cd "$CACHE_ROOT" 2>/dev/null && pwd -P)" || CACHE_REAL="$CACHE_ROOT"
-GUARD_ROOTS=("$WORK_DIR")
+# Resolve symlinks and ".." through the nearest existing ancestor: the cache may not
+# exist yet, and a textual prefix match would miss a path that resolves inside the target.
+resolve_path() {
+  local p="$1" suffix=""
+  while [ ! -d "$p" ]; do
+    suffix="/$(basename "$p")$suffix"
+    p="$(dirname "$p")"
+  done
+  printf '%s%s' "$(cd "$p" && pwd -P)" "$suffix"
+}
+CACHE_REAL="$(resolve_path "$CACHE_ROOT")"
+GUARD_ROOTS=()
 if [ -n "${TARGET_REPO_DIR:-}" ] && [ -d "$TARGET_REPO_DIR" ]; then
   GUARD_ROOTS+=("$(cd "$TARGET_REPO_DIR" && pwd -P)")
 fi
@@ -58,24 +68,41 @@ SOURCE_DIR="$CACHE_ROOT/architecture-context"
 REPO_URL="https://github.com/$REPO_SLUG"
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
-# the sparse checkout and the materialization. mkdir is atomic and portable where flock is not.
+# the sparse checkout and the materialization. mkdir is atomic and portable where flock is
+# not; the holder's pid makes a lock left by a killed run reclaimable.
 CACHE_LOCK="$CACHE_ROOT/.lock.architecture-context"
 CACHE_LOCK_HELD=0
 acquire_cache_lock() {
-  local waited=0
-  mkdir -p "$CACHE_ROOT"
+  local waited=0 holder=""
+  if ! mkdir -p "$CACHE_ROOT"; then
+    echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
+    exit 1
+  fi
+  chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
     if [ "$waited" -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
       echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
       exit 1
     fi
+    holder=""
+    [ -f "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid $holder)" >&2
+      rm -rf -- "$CACHE_LOCK"
+      continue
+    elif [ -z "$holder" ] && [ "$waited" -ge 5 ]; then
+      # No usable holder recorded: the creator died before or while writing the pid.
+      rm -rf -- "$CACHE_LOCK"
+      continue
+    fi
     sleep 1
   done
+  printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null || true
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
-  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rmdir "$CACHE_LOCK" 2>/dev/null
+  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rm -rf -- "$CACHE_LOCK"
   return 0
 }
 

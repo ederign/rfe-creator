@@ -322,6 +322,7 @@ class TestTypeValidation:
             if k not in ("RFE_SKIP_BOOTSTRAP", "RFEC_CONTEXT_CACHE", "ASSESS_RFE_REF")
         }
         env["RFEC_CONTEXT_CACHE"] = str(tmp_path / ".cache")
+        env["TARGET_REPO_DIR"] = str(tmp_path)
         result = subprocess.run(
             ["bash", SCRIPT, "--type", "rfe"],
             capture_output=True,
@@ -332,6 +333,22 @@ class TestTypeValidation:
         assert result.returncode == 2, result.stderr
         assert "is inside the uploaded checkout" in result.stderr
         assert not (tmp_path / ".cache").exists()
+
+    def test_a_stale_cache_lock_is_reclaimed(self, fake_checkout):
+        """A lock left by a killed run (dead pid) must not block every later run."""
+        _add_rfe_assets(fake_checkout)
+        lock = fake_checkout.parent / (".lock." + fake_checkout.name)
+        os.makedirs(lock)
+        dead_pid = subprocess.run(
+            ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        (lock / "pid").write_text(dead_pid + "\n")
+
+        _, stderr, rc = _run()
+
+        assert rc == 0, stderr
+        assert "removing stale dependency cache lock" in stderr
+        assert not lock.exists()
 
     def test_skip_bootstrap_still_short_circuits(self, fake_checkout):
         """RFE_SKIP_BOOTSTRAP wins over validation — offline runs stay possible."""
@@ -982,6 +999,20 @@ class TestRubricPin:
         assert (ctx / RFE_RUBRIC).is_file()
         assert not (ctx / ".git").exists()
         assert list(ctx.rglob(".git")) == []
+        # The commit the scorer read is recorded beside the tree, not inside it.
+        assert (ctx.parent / "assess-rfe.commit").read_text().strip() == first
+
+    def test_a_stale_commit_marker_is_replaced_or_cleared(self, workdir, drop_in_root, assess_repo):
+        """A marker left by an earlier run must not outlive a run that cannot vouch for it."""
+        url, first, second = assess_repo
+        marker = workdir / ".context" / "assess-rfe.commit"
+        os.makedirs(marker.parent)
+        marker.write_text("0" * 40 + "\n")
+
+        result = self._run(self._env(drop_in_root, url, first))
+
+        assert result.returncode == 0, result.stderr
+        assert marker.read_text().strip() == first
 
     def test_cache_is_reused_on_the_next_run(self, workdir, drop_in_root, assess_repo):
         """The cache outside the working directory persists between runs: the second run
@@ -1047,7 +1078,13 @@ class TestRubricPin:
         stale = workdir / ".context" / "assess-rfe"
         _touch(str(stale / RFE_RUBRIC))
         _touch(str(stale / "agents" / "rfe-scorer.md"))
-        os.makedirs(stale / ".git")
+        git = ["git", "-C", str(stale), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(stale)], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "vendored"], check=True)
+        head = self._git(stale, "rev-parse", "HEAD")
+        marker = workdir / ".context" / "assess-rfe.commit"
+        marker.write_text("0" * 40 + "\n")
         env = {
             k: v
             for k, v in os.environ.items()
@@ -1064,6 +1101,8 @@ class TestRubricPin:
         assert "keeping the existing .context/assess-rfe as is" in result.stderr
         assert not (stale / ".git").exists()
         assert (stale / RFE_RUBRIC).is_file()
+        # The kept checkout's HEAD is captured before .git is stripped.
+        assert marker.read_text().strip() == head
         assert (workdir / ".claude" / "agents" / "rfe-scorer.md").is_file()
 
     def test_env_override_wins_over_the_pin(self, workdir, drop_in_root, assess_repo):
@@ -1088,6 +1127,32 @@ class TestRubricPin:
         assert result.returncode == 1
         assert f"could not check out assess-rfe at {'0' * 40}" in result.stderr
         assert "types/memo/type.yaml pipeline.rubric.ref" in result.stderr
+
+    def test_an_owned_checkout_without_a_readable_head_still_vendors_its_files(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """The WARN path promises to use an unreadable checkout's files as found; the
+        materialization must keep that promise instead of failing on `git archive HEAD`."""
+        url, first, second = assess_repo
+        self._clone_at(url, first)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self._source(workdir, url)),
+                "symbolic-ref",
+                "HEAD",
+                "refs/heads/unborn",
+            ],
+            check=True,
+        )
+
+        result = self._run(self._env(drop_in_root, url, "0" * 40))
+
+        assert result.returncode == 0, result.stderr
+        assert "git cannot check out" in result.stderr
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert not (workdir / ".context" / "assess-rfe.commit").exists()
 
     def _clone_at(self, url, sha):
         source = str(self._source(Path.cwd(), url))
@@ -1330,6 +1395,7 @@ class TestRubricPin:
         assert rc == 0, stderr
         assert "is not a git checkout; the rubric pin" in stderr
         assert "types/rfe/type.yaml pipeline.rubric.ref" in stderr
+        assert not (Path.cwd() / ".context" / "assess-rfe.commit").exists()
 
     def test_shipped_pins_match_the_fallback_parser(self):
         """The no-Python fallback (the awk programme in the script) must read the same repo and

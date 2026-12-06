@@ -922,9 +922,9 @@ the `extra_rules` consistency check, the `annotations_extra` lines, the run-repo
    stem equal to an effective project key, `rubric.ref` a 7–40-char hex SHA (or, for the D3
    embedded rubric `rubric.repo: self`, `rubric.rubric_version` a 7–64-char hex content hash),
    one external `rubric.repo` across all descriptors and one `rubric.ref` for it, repositories
-   compared as the canonical `owner/repo` whatever the spelling (the bootstrap keeps one checkout in
-   `.context/assess-rfe`, cloned from the descriptor's `rubric.repo` at its `rubric.ref`; a second
-   external rubric repository needs bootstrap support first, and the lint refuses one until then);
+   compared as the canonical `owner/repo` whatever the spelling (a run materializes one tree in
+   `.context/assess-rfe` from the descriptor's `rubric.repo` at its `rubric.ref`; a second
+   external rubric repository needs a single-tree materialization policy first, and the lint refuses one until then);
    type families ("Type families" above): a descriptor with `abstract: true` validates against the
    relaxed shape (every `required` lifted, unknown keys and the grammars still enforced), its own
    typed files must exist, it is never bound or counted; a member's merged descriptor validates

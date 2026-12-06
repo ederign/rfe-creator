@@ -47,10 +47,9 @@ Follow "Adding a type" in [`types/README.md`](../types/README.md): copy `types/r
 extension points, run `python3 scripts/validate_types.py` (gate 1) and, after
 `bash scripts/bootstrap.sh`, `python3 scripts/validate_types.py --with-deps` (gate 2).
 Keep `pipeline.rubric.repo` and `pipeline.rubric.ref` identical to the shipped descriptors: the
-bootstrap clones that repository once, at that commit, into a cache outside the working directory and
-copies its plain files into `.context/assess-rfe`, and gate 1 refuses
-a second external rubric repository or a second pin (rule 6) until the bootstrap can keep a checkout
-per repository.
+bootstrap clones that repository at the pinned commit into a cache outside the working directory and
+copies its plain files into the run's single `.context/assess-rfe`, so gate 1 refuses
+a second external rubric repository or a second pin (rule 6).
 
 Since PR-5b the skills are generic: `/rfe-create`, `/rfe-review`, `/rfe-split`, `/rfe-submit`,
 `/rfe-auto-fix` and `/rfe-speedrun` take `--type <name>` (or resolve it, design §5) and read every typed
