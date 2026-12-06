@@ -9,7 +9,9 @@
 #   3. vendors the assess-rfe plugin into .context/assess-rfe/ at the commit the type
 #      descriptor pins (pipeline.rubric.ref, design §7.3 / Q9) — or at ASSESS_RFE_REF
 #      when that is set (a branch, tag or commit for an ad-hoc run) — and its scorer
-#      agents and skills into .claude/; exports the rubric. (The architecture context
+#      agents and skills into .claude/; exports the rubric. The checkout itself lives in
+#      a cache outside the working directory and only its plain files are copied in, so
+#      the working checkout carries no nested .git (issue #334). (The architecture context
 #      is fetched by scripts/fetch-architecture-context.sh, SETUP's second command.)
 #      Safe to run repeatedly: clones on first run, fetches and re-pins after.
 #
@@ -266,6 +268,30 @@ fi
 lay_out_working_directory
 
 CONTEXT_DIR=".context/assess-rfe"
+# The checkout is kept in a cache OUTSIDE the working directory; only its plain files
+# are copied into CONTEXT_DIR, without Git metadata. fullsend >= 0.58.0 rejects a target
+# checkout containing a nested .git directory before upload, and a shallow partial clone
+# cannot ride along as a submodule either (issue #334). The cache persists between runs,
+# so repeated runs clone once. RFEC_CONTEXT_CACHE overrides the location (tests, CI).
+if [ -n "${RFEC_CONTEXT_CACHE:-}" ]; then
+  CACHE_ROOT="$RFEC_CONTEXT_CACHE"
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+  CACHE_ROOT="$XDG_CACHE_HOME/rfe-creator"
+elif [ -n "${HOME:-}" ]; then
+  CACHE_ROOT="$HOME/.cache/rfe-creator"
+else
+  CACHE_ROOT="${TMPDIR:-/tmp}/rfe-creator-cache"
+fi
+SOURCE_DIR="$CACHE_ROOT/assess-rfe"
+
+# A checkout is what git accepts AND whose top level is SOURCE_DIR itself. Without the
+# containment check, a plain SOURCE_DIR makes git discover the enclosing repository
+# upward — the working checkout, or a cache parent — and operate on that instead.
+is_own_checkout() {
+  local top
+  top="$(git -C "$SOURCE_DIR" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ "$(cd "$SOURCE_DIR" 2>/dev/null && pwd -P)" = "$(cd "$top" 2>/dev/null && pwd -P)" ]
+}
 
 # The no-Python readers of the descriptor (no PyYAML yet, no python3) follow a type family one
 # level, field by field, like the registry's merge: a member's own line wins, a line it does not
@@ -383,20 +409,21 @@ else
   REF_SOURCE="types/$PIPELINE_TYPE/type.yaml pipeline.rubric.ref"
 fi
 
-if [ ! -d "$CONTEXT_DIR" ]; then
+if [ ! -d "$SOURCE_DIR" ]; then
   echo "cloning assess-rfe from $ASSESS_REPO ($REPO_SOURCE)"
-  git clone "$ASSESS_REPO" "$CONTEXT_DIR" 2>&1
+  mkdir -p "$CACHE_ROOT"
+  git clone "$ASSESS_REPO" "$SOURCE_DIR" 2>&1
 fi
 
-# A git checkout is whatever `rev-parse --git-dir` accepts: a clone (.git is a
-# directory), a worktree or a submodule (.git is a file). A checkout owned by
-# another user is refused by git ("dubious ownership") and that refusal is
-# respected — never overridden with safe.directory: a foreign-owned repository
-# can carry hooks a checkout would run with this account's privileges. Such a
-# checkout is one git cannot operate on, and its vendored files are used as
-# found (the WARN branch below).
+# A git checkout is whatever `rev-parse --show-toplevel` accepts AND owns: a clone
+# (.git is a directory), a worktree or a submodule (.git is a file). A checkout owned
+# by another user is refused by git ("dubious ownership") and that refusal is
+# respected — never overridden with safe.directory: a foreign-owned repository can
+# carry hooks a checkout would run with this account's privileges. Such a checkout is
+# one git cannot operate on, and its vendored files are used as found (the WARN branch
+# below).
 gitc() {
-  git -C "$CONTEXT_DIR" "$@"
+  git -C "$SOURCE_DIR" "$@"
 }
 pin_is_commit() {
   # A commit pin is all-hex, at least 7 characters, and resolves to a commit
@@ -410,12 +437,12 @@ pin_is_commit() {
 }
 
 GIT_ERR="$(gitc rev-parse --git-dir 2>&1 >/dev/null)"
-if [ -e "$CONTEXT_DIR/.git" ] && ! gitc rev-parse --git-dir >/dev/null 2>&1; then
+if [ -e "$SOURCE_DIR/.git" ] && ! is_own_checkout; then
   # Present but unusable (another UID, an unreadable .git): the vendored files
   # are still there, so keep the pre-pin behaviour — use them, say why.
-  echo "WARN: git cannot operate on $CONTEXT_DIR (${GIT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
-elif ! gitc rev-parse --git-dir >/dev/null 2>&1; then
-  echo "WARN: $CONTEXT_DIR is not a git checkout; the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced" >&2
+  echo "WARN: git cannot operate on $SOURCE_DIR (${GIT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
+elif ! is_own_checkout; then
+  echo "WARN: $SOURCE_DIR is not a git checkout; the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced" >&2
 else
   HEAD_SHA="$(gitc rev-parse HEAD 2>/dev/null)" || HEAD_SHA=""
   AT_PIN=0
@@ -450,15 +477,28 @@ else
       echo "assess-rfe at ${HEAD_SHA:0:12} ($REF_SOURCE)"
     elif [ -z "$HEAD_SHA" ]; then
       # No readable HEAD and no way to move: git cannot operate here either.
-      echo "WARN: git cannot check out $CONTEXT_DIR (${CHECKOUT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
+      echo "WARN: git cannot check out $SOURCE_DIR (${CHECKOUT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
     else
       # A positive mismatch: HEAD is readable, is not the pin, and the pin
       # cannot be reached. git's own message tells a commit the remote lacks
       # from local modifications or a stale index.lock.
-      echo "ERROR: could not check out assess-rfe at $ASSESS_REF ($REF_SOURCE) in $CONTEXT_DIR (HEAD is ${HEAD_SHA:0:12}): ${CHECKOUT_ERR:-no error text}" >&2
+      echo "ERROR: could not check out assess-rfe at $ASSESS_REF ($REF_SOURCE) in $SOURCE_DIR (HEAD is ${HEAD_SHA:0:12}): ${CHECKOUT_ERR:-no error text}" >&2
       exit 1
     fi
   fi
+fi
+
+# Materialize the checkout as plain files under CONTEXT_DIR. The checkout itself stays
+# in the cache: fullsend >= 0.58.0 rejects a target checkout containing a nested .git
+# directory before upload (#334). The directory is replaced wholesale, so a nested
+# checkout an older run left behind cannot survive into the upload. A checkout git
+# cannot operate on (another UID) is copied as found, minus its Git metadata.
+rm -rf -- "$CONTEXT_DIR"
+mkdir -p -- "$CONTEXT_DIR"
+if is_own_checkout; then
+  git -C "$SOURCE_DIR" archive --format=tar HEAD | tar -xf - -C "$CONTEXT_DIR"
+elif [ -d "$SOURCE_DIR" ]; then
+  (cd "$SOURCE_DIR" && tar -cf - --exclude=.git .) | tar -xf - -C "$CONTEXT_DIR"
 fi
 
 # Validate that the rubric file exists after cloning
