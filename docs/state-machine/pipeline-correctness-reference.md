@@ -1045,11 +1045,13 @@ etc.) are not required in dry-run mode (`submit.py:153-156`).
 
 ### 5.10 Architecture Context Fetch Fallback Behavior
 
-`fetch-architecture-context.sh` exits 1 if the GitHub API version-detection
-call fails (line 14-17), with no fallback to cached version. However, when
-the repo is already cloned, `git pull --quiet` (line 21) has no error handling —
+`fetch-architecture-context.sh` exits 1 if the GitHub API listing call fails
+or `RFE_CREATOR_ARCHITECTURE_VERSION` names an unknown version
+(`scripts/architecture_release.py select`), with no fallback to cached version.
+An unreadable version pointer only falls back to the newest numbered release.
+However, when the repo is already cloned, `git pull --quiet` has no error handling —
 if pull fails, the script silently continues and reports success using stale
-cached content. Both the `RFE_SKIP_BOOTSTRAP` env var guard (line 5-8) and the
+cached content. Both the `RFE_SKIP_BOOTSTRAP` env var guard and the
 review SKILL.md Step 1.5 ("If architecture fetch fails, proceed without it")
 provide additional mitigation.
 
