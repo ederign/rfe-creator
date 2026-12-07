@@ -350,6 +350,33 @@ class TestTypeValidation:
         assert "removing stale dependency cache lock" in stderr
         assert not lock.exists()
 
+    def test_concurrent_runs_serialize_on_the_cache_lock(self, fake_checkout):
+        """Two runs on one host share the cache; the lock keeps them from stepping on the
+        vendored tree. The plugin layout is pre-linked so the test exercises the cache
+        lock, not the separate (pre-existing) same-cwd layout race."""
+        _add_rfe_assets(fake_checkout)
+        for name in ("scripts", "types"):
+            os.symlink(os.path.join(REPO_ROOT, name), os.path.join(os.getcwd(), name))
+        env = {**os.environ, "RFEC_CONTEXT_CACHE": str(fake_checkout.parent)}
+        procs = [
+            subprocess.Popen(
+                ["bash", SCRIPT], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+            )
+            for _ in range(2)
+        ]
+        assert [p.wait(timeout=120) for p in procs] == [0, 0]
+
+    def test_a_symlinked_context_directory_is_refused(self, fake_checkout):
+        """`.context -> ..` would make the recursive replace act on a sibling outside the
+        workspace; refuse the symlink before deleting anything."""
+        _add_rfe_assets(fake_checkout)
+        os.symlink("..", Path.cwd() / ".context")
+
+        _, stderr, rc = _run()
+
+        assert rc == 1
+        assert ".context is a symlink" in stderr
+
     def test_skip_bootstrap_still_short_circuits(self, fake_checkout):
         """RFE_SKIP_BOOTSTRAP wins over validation — offline runs stay possible."""
         env = {**os.environ, "RFE_SKIP_BOOTSTRAP": "1"}

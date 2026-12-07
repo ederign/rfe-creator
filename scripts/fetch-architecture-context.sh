@@ -36,17 +36,16 @@ case "$CACHE_ROOT" in
   /*) ;;
   *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
 esac
-# Resolve symlinks and ".." through the nearest existing ancestor: the cache may not
-# exist yet, and a textual prefix match would miss a path that resolves inside the target.
-resolve_path() {
-  local p="$1" suffix=""
-  while [ ! -d "$p" ]; do
-    suffix="/$(basename "$p")$suffix"
-    p="$(dirname "$p")"
-  done
-  printf '%s%s' "$(cd "$p" && pwd -P)" "$suffix"
-}
-CACHE_REAL="$(resolve_path "$CACHE_ROOT")"
+# Create the directory first, then compare its physical path: this canonicalizes symlinks
+# and ".." even where the path did not exist yet (a textual prefix check would miss a
+# path that resolves inside the target).
+CACHE_EXISTED=0
+[ -d "$CACHE_ROOT" ] && CACHE_EXISTED=1
+if ! mkdir -p "$CACHE_ROOT"; then
+  echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
+  exit 2
+fi
+CACHE_REAL="$(cd "$CACHE_ROOT" && pwd -P)"
 GUARD_ROOTS=()
 if [ -n "${TARGET_REPO_DIR:-}" ] && [ -d "$TARGET_REPO_DIR" ]; then
   GUARD_ROOTS+=("$(cd "$TARGET_REPO_DIR" && pwd -P)")
@@ -59,6 +58,7 @@ for root in "${GUARD_ROOTS[@]}"; do
     "$root/"*)
       echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
       echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
+      [ "$CACHE_EXISTED" -eq 1 ] || rmdir -- "$CACHE_REAL" 2>/dev/null || true
       exit 2
       ;;
   esac
@@ -69,15 +69,12 @@ REPO_URL="https://github.com/$REPO_SLUG"
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
 # the sparse checkout and the materialization. mkdir is atomic and portable where flock is
-# not; the holder's pid makes a lock left by a killed run reclaimable.
+# not. Reclamation runs under a second mutex and re-reads the holder there, so two waiters
+# cannot delete a replacement lock.
 CACHE_LOCK="$CACHE_ROOT/.lock.architecture-context"
 CACHE_LOCK_HELD=0
 acquire_cache_lock() {
   local waited=0 holder=""
-  if ! mkdir -p "$CACHE_ROOT"; then
-    echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
-    exit 1
-  fi
   chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
@@ -85,16 +82,17 @@ acquire_cache_lock() {
       echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
       exit 1
     fi
-    holder=""
-    [ -f "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid $holder)" >&2
-      rm -rf -- "$CACHE_LOCK"
-      continue
-    elif [ -z "$holder" ] && [ "$waited" -ge 5 ]; then
-      # No usable holder recorded: the creator died before or while writing the pid.
-      rm -rf -- "$CACHE_LOCK"
-      continue
+    if mkdir "$CACHE_LOCK.reclaim" 2>/dev/null; then
+      holder=""
+      [ -s "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
+      if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } \
+        || { [ -z "$holder" ] && [ "$waited" -ge 5 ]; }; then
+        echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid ${holder:-none})" >&2
+        rm -rf -- "$CACHE_LOCK"
+        rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+        continue
+      fi
+      rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
     fi
     sleep 1
   done
@@ -102,7 +100,11 @@ acquire_cache_lock() {
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
-  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rm -rf -- "$CACHE_LOCK"
+  # Delete only our own lock: a reclaimer may have replaced it while we held it.
+  if [ "${CACHE_LOCK_HELD:-0}" = 1 ] \
+    && [ "$(cat "$CACHE_LOCK/pid" 2>/dev/null)" = "$$" ]; then
+    rm -rf -- "$CACHE_LOCK"
+  fi
   return 0
 }
 
@@ -140,7 +142,13 @@ else
 fi
 
 if [ ! -d "$SOURCE_DIR/architecture/$LATEST" ]; then
-  echo "Architecture $LATEST not found in $SOURCE_DIR" >&2
+  echo "ERROR: Architecture $LATEST not found in $SOURCE_DIR" >&2
+  exit 1
+fi
+
+# A symlinked .context would send the recursive replace through it, so refuse one first.
+if [ -L ".context" ]; then
+  echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
   exit 1
 fi
 

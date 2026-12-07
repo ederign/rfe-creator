@@ -205,3 +205,13 @@ def test_a_cache_inside_the_working_directory_is_refused(wd):
     assert result.returncode == 2
     assert "is inside the uploaded checkout" in result.stderr
     assert not cache.exists()
+
+
+def test_a_symlinked_context_directory_is_refused(wd, cache, curl_shim):
+    """`.context -> ..` would make the recursive replace act outside the workspace."""
+    os.symlink("..", wd / ".context")
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 1
+    assert ".context is a symlink" in result.stderr

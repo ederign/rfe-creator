@@ -291,17 +291,16 @@ case "$CACHE_ROOT" in
   /*) ;;
   *) CACHE_ROOT="$WORK_DIR/$CACHE_ROOT" ;;
 esac
-# Resolve symlinks and ".." through the nearest existing ancestor: the cache may not
-# exist yet, and a textual prefix match would miss a path that resolves inside the target.
-resolve_path() {
-  local p="$1" suffix=""
-  while [ ! -d "$p" ]; do
-    suffix="/$(basename "$p")$suffix"
-    p="$(dirname "$p")"
-  done
-  printf '%s%s' "$(cd "$p" && pwd -P)" "$suffix"
-}
-CACHE_REAL="$(resolve_path "$CACHE_ROOT")"
+# Create the directory first, then compare its physical path: this canonicalizes symlinks
+# and ".." even where the path did not exist yet (a textual prefix check would miss a
+# path that resolves inside the target).
+CACHE_EXISTED=0
+[ -d "$CACHE_ROOT" ] && CACHE_EXISTED=1
+if ! mkdir -p "$CACHE_ROOT"; then
+  echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
+  exit 2
+fi
+CACHE_REAL="$(cd "$CACHE_ROOT" && pwd -P)"
 # The cache must stay outside the upload target: the fullsend target when the host sets
 # one, and the enclosing repository. A local run in a plain directory has no upload, so
 # it is not guarded (the default cache may sit under $HOME there).
@@ -317,6 +316,7 @@ for root in "${GUARD_ROOTS[@]}"; do
     "$root/"*)
       echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
       echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
+      [ "$CACHE_EXISTED" -eq 1 ] || rmdir -- "$CACHE_REAL" 2>/dev/null || true
       exit 2
       ;;
   esac
@@ -326,13 +326,12 @@ SOURCE_DIR=""
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
 # the pin and the materialization. mkdir is atomic and portable where flock is not; the
-# holder's pid makes a lock left by a killed run reclaimable instead of a 10-minute hang.
+# the pin and the materialization. mkdir is atomic and portable where flock is not. The
+# holder's pid makes a lock left by a killed run reclaimable; reclamation runs under a
+# second mutex and re-reads the holder there, so two waiters cannot delete a replacement
+# lock (the new owner's pid is live by the time the mutex is held).
 acquire_cache_lock() {
   local waited=0 holder=""
-  if ! mkdir -p "$CACHE_ROOT"; then
-    echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
-    exit 1
-  fi
   chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
@@ -340,16 +339,17 @@ acquire_cache_lock() {
       echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
       exit 1
     fi
-    holder=""
-    [ -f "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid $holder)" >&2
-      rm -rf -- "$CACHE_LOCK"
-      continue
-    elif [ -z "$holder" ] && [ "$waited" -ge 5 ]; then
-      # No usable holder recorded: the creator died before or while writing the pid.
-      rm -rf -- "$CACHE_LOCK"
-      continue
+    if mkdir "$CACHE_LOCK.reclaim" 2>/dev/null; then
+      holder=""
+      [ -s "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
+      if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } \
+        || { [ -z "$holder" ] && [ "$waited" -ge 5 ]; }; then
+        echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid ${holder:-none})" >&2
+        rm -rf -- "$CACHE_LOCK"
+        rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+        continue
+      fi
+      rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
     fi
     sleep 1
   done
@@ -357,7 +357,11 @@ acquire_cache_lock() {
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
-  [ "${CACHE_LOCK_HELD:-0}" = 1 ] && rm -rf -- "$CACHE_LOCK"
+  # Delete only our own lock: a reclaimer may have replaced it while we held it.
+  if [ "${CACHE_LOCK_HELD:-0}" = 1 ] \
+    && [ "$(cat "$CACHE_LOCK/pid" 2>/dev/null)" = "$$" ]; then
+    rm -rf -- "$CACHE_LOCK"
+  fi
   return 0
 }
 
@@ -598,10 +602,18 @@ fi
 # nothing to fall back to. The provenance marker is cleared first: it is rewritten only
 # when the files came from a readable HEAD, so a branch that does not write it (a kept
 # tree, a plain source) cannot leave a stale commit naming a revision nobody read.
+# A symlinked .context would send the recursive replace (and the marker) through it, so
+# refuse one before anything is deleted.
+if [ -L ".context" ]; then
+  echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
+  exit 1
+fi
 rm -f -- "$WORK_DIR/$CONTEXT_DIR.commit"
 if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
-  rm -rf -- "$CONTEXT_DIR"
-  mkdir -p -- "$CONTEXT_DIR"
+  if ! rm -rf -- "$CONTEXT_DIR" || ! mkdir -p -- "$CONTEXT_DIR"; then
+    echo "ERROR: could not prepare $CONTEXT_DIR for the vendored tree" >&2
+    exit 1
+  fi
   # One export pipeline: tracked files at HEAD for an owned checkout, everything but .git
   # otherwise (a plain directory, or an owned checkout whose HEAD is unreadable — the
   # WARN path above promises to use its files as found). Neither carries Git metadata.
