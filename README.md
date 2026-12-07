@@ -154,6 +154,13 @@ Run `/rfe-creator.update-deps` to force-refresh to the latest version.
 
 For RHOAI work, the technical feasibility and strategy reviews use architecture context from [opendatahub-io/architecture-context](https://github.com/opendatahub-io/architecture-context). This is fetched automatically via sparse checkout on first use.
 
+The version checked out follows the upstream `early-access` pointer (a symlink under `architecture/`) and falls back to the newest numbered `rhoai-*` release, compared numerically, when the pointer is missing. Two environment variables change that:
+
+- `RFE_CREATOR_ARCHITECTURE_VERSION=rhoai-3.6` pins an exact version directory (an unknown name fails before anything is cloned).
+- `RFE_CREATOR_ARCHITECTURE_POINTER=current-ga` follows a different upstream pointer; set it empty to skip the pointer and take the newest release.
+
+The chosen version is written to `.context/architecture-context/LATEST_VERSION` and named, with its source (`override`, `pointer:<name>` or `latest`), on the script's `Architecture context ready:` line.
+
 ## Jira Integration
 
 Submission uses the Jira REST API directly via Python scripts (not the MCP server). Set these environment variables:

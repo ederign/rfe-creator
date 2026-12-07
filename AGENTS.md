@@ -203,7 +203,7 @@ Files under `eval/dataset/` must be anonymized before commit. Never commit real 
 
 ## Architecture Context
 
-`/rfe-review` automatically fetches architecture context from [opendatahub-io/architecture-context](https://github.com/opendatahub-io/architecture-context) into `.context/architecture-context/` and detects the latest RHOAI version. No manual setup needed.
+`/rfe-review` automatically fetches architecture context from [opendatahub-io/architecture-context](https://github.com/opendatahub-io/architecture-context) into `.context/architecture-context/`, following the upstream `early-access` pointer (newest numbered `rhoai-*` release as fallback; `RFE_CREATOR_ARCHITECTURE_VERSION` pins a version, `RFE_CREATOR_ARCHITECTURE_POINTER` picks another pointer, see README.md). No manual setup needed.
 
 Architecture context is used during `/rfe-review` (technical feasibility fork).
 
