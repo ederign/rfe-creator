@@ -28,6 +28,8 @@ _STRIPPED_VARS = (
     "JIRA_ISSUE_TYPE",
     "RFE_CREATOR_EXTRA_TYPES",
     "RFE_CREATOR_EXTRA_TYPES_ALLOWLIST",
+    # AISDLC-947: a developer's workspace default type would move every no-flag `resolve`.
+    "RFE_CREATOR_DEFAULT_TYPE",
 )
 for _var in list(os.environ):
     if _var.startswith("RFE_CREATOR_BINDING_") or _var in _STRIPPED_VARS:

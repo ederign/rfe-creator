@@ -26,14 +26,16 @@ If `${CLAUDE_SKILL_DIR}` reaches you unsubstituted (no substitution, or a Read o
 Parse `$ARGUMENTS` for `--type <t>`, `--project <KEY>`, `--dry-run`, `--headless` and any explicit IDs. Resolve the work-item type — forward only `--type <t>` (when given), `--project <KEY>` (when given), `--headless` (when given) and the explicit IDs:
 
 ```bash
-python3 scripts/type_registry.py resolve [--type <t>] [--project <KEY>] [--headless] <IDs>
+python3 scripts/type_registry.py resolve --workspace-root . [--type <t>] [--project <KEY>] [--headless] <IDs>
 ```
 
 It prints `TYPE RESOLVED: <type> (<how>)`; a non-zero exit (unknown type, ambiguous ids, or exit 3 after a `--type` that named a type family with several members and nothing that named one — name the member with `--type`, or add `--project <KEY>`) is an error — stop and report it. Then print the stage's launch block; every `{VAR}` below is the value of that `VAR=` line:
 
 ```bash
-python3 scripts/type_registry.py launch-vars <type> submit
+python3 scripts/type_registry.py launch-vars <type> submit --workspace-root . [--headless]
 ```
+
+**Workspace file.** `--workspace-root .` points both commands at `rfe-creator.yaml` in the working directory, if there is one. An interactive run honours it: its `default_type:` decides the type when no argument does (the line then reads `(workspace default)`; any explicit signal still wins), and its `bindings:` set the type's project (`PROJECT=`). A headless or CI run ignores the file, with one stderr line, and honours only `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables. When the block's `BINDING_ENV=` line is not empty, write its value and a space before every `python3 scripts/` command you run from here on, so the scripts write to that project. When it is empty, run every command exactly as written.
 
 Check if `JIRA_SERVER`, `JIRA_USER`, and `JIRA_TOKEN` environment variables are set. If not, tell the user:
 

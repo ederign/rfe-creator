@@ -32,14 +32,16 @@ Parse `$ARGUMENTS` for:
 Resolve the work-item type. Forward only `--type <t>` and `--project <KEY>` (each when given), `--batch <path>` for the `--input` file (its mapping form's `type:` decides — rung 2; its optional `project:` names a family's member), `--headless` (when given) and an explicit Jira key (when given) — never the free text, the batch size or the dry-run / announce flags:
 
 ```bash
-python3 scripts/type_registry.py resolve [--type <t>] [--project <KEY>] [--batch <input_file>] [--headless] [<key>]
+python3 scripts/type_registry.py resolve --workspace-root . [--type <t>] [--project <KEY>] [--batch <input_file>] [--headless] [<key>]
 ```
 
 It prints `TYPE RESOLVED: <type> (<how>)`; a non-zero exit is an error — stop and report it (exit 3 is an ambiguous key, or a type family with several members and nothing that named one: pass `--type <member>`, or — for a family — `--project <KEY>` or a `project:` line in the batch file). Then print the stage's launch block and keep it: every `{VAR}` in this skill is the value of that `VAR=` line:
 
 ```bash
-python3 scripts/type_registry.py launch-vars <type> speedrun
+python3 scripts/type_registry.py launch-vars <type> speedrun --workspace-root . [--headless]
 ```
+
+**Workspace file.** `--workspace-root .` points both commands at `rfe-creator.yaml` in the working directory, if there is one. An interactive run honours it: its `default_type:` decides the type when no argument does (the line then reads `(workspace default)`; any explicit signal still wins), and its `bindings:` set the type's project (`PROJECT=`). A headless or CI run ignores the file, with one stderr line, and honours only `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables. When the block's `BINDING_ENV=` line is not empty, write its value and a space before every `python3 scripts/` command you run from here on, so the scripts write to that project. When it is empty, run every command exactly as written.
 
 Clean temp state and persist parsed flags. `batch_size` MUST always be a concrete integer — if the user did not pass `--batch-size`, substitute the speedrun default of `5`. Do not write `<N>`, `null`, or omit the field.
 

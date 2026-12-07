@@ -940,7 +940,19 @@ class TestHeadlessGate:
 
 # `copy` is stdlib: binding() deep-copies the identity block so callers never alias descriptor
 # data; `dataclasses` is stdlib: the Candidates / Resolution result objects (PR-3a).
-ALLOWED_IMPORTS = {"argparse", "copy", "dataclasses", "json", "os", "re", "sys", "pathlib", "yaml"}
+# shlex (stdlib): BINDING_ENV's shell quoting (AISDLC-947).
+ALLOWED_IMPORTS = {
+    "argparse",
+    "copy",
+    "dataclasses",
+    "json",
+    "os",
+    "re",
+    "shlex",
+    "sys",
+    "pathlib",
+    "yaml",
+}
 
 
 class TestImportClean:
@@ -2424,6 +2436,7 @@ class TestResolve:
             "id grammar",
             "parent key",
             "jql project",
+            "workspace default",  # AISDLC-947: rfe-creator.yaml default_type / its env twin
             "legacy default",
         )
         assert type_registry.LEGACY_DEFAULT_TYPE == "rfe"

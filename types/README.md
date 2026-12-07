@@ -461,10 +461,24 @@ without criteria, remote-children skip checks, sibling `Blocks` links, attachmen
    runs only:
 
    ```yaml
+   default_type: initiative           # the workspace default type ("Resolution" below)
    bindings:
      rfe:
        jira: { project: KONFLUX, issue_type: Feature Request }   # project | issue_type | local_prefix
    ```
+
+   This file is the user path (AISDLC-947): every generic skill's Step 0 passes
+   `--workspace-root .` (the working directory, next to `artifacts/`) to `resolve` and to
+   `launch-vars`, so a user who works on one project runs every skill without `--type` or
+   `--project`. The writers never read the file: `launch-vars --workspace-root .` renders the
+   effective `PROJECT` and `BINDING_ENV`, the typed `RFE_CREATOR_BINDING_<TYPE>_*` assignments
+   (shell-quoted) of each field the file overrides and the environment does not
+   (`binding_env_assignments`), and the skill writes that prefix before every `python3 scripts/`
+   command it runs after Step 0, so `submit.py` writes where the resolve line says. Headless,
+   `BINDING_ENV` is always empty (the file is not read) and every command keeps its literal
+   text. Unknown top-level keys are ignored. Re-binding a family member to another project here
+   is the wrong tool for a second project of that family: that is a member descriptor, which the
+   file then names in `default_type`.
 
 Overridable: `project`, `issue_type`, `key_prefixes` (write prefix becomes `<PROJECT>-`, descriptor
 prefixes stay as read prefixes), `local_prefix` (the effective `local_id_pattern` is re-rendered by
@@ -485,7 +499,9 @@ that updates `docs/snapshot-incremental-fetch.md` first). How the writers consum
 binding in the writers" below.
 **Trust boundary:** headless and CI runs honour an override only from the environment (protected CI
 variables), never from a workspace file the checkout could carry — `workspace_bindings()` returns
-`{}` there and prints one stderr line when the file would have overridden something. The effective
+`{}` there and `workspace_default_type()` ignores the file's `default_type:` (honouring only
+`RFE_CREATOR_DEFAULT_TYPE`), with one stderr line naming the ignored keys when the file would have
+changed something. The effective
 `(project, issue_type)` pair is printed at resolve time and `assert_registered_binding()` is the
 check before the first tracker write: a workspace-sourced override in a headless run, or an
 effective `(tracker, project, issue_type)` that **another** registered type owns (ownership, not
@@ -515,12 +531,13 @@ below), and so do the writers ("Effective binding in the writers" below). `--jso
 | `id grammar` | ids through `candidates()` | rungs `local_id_pattern` → `key_prefix` → `local_prefix` → the Jira grammar `^[A-Z][A-Z0-9]+-[0-9]+$` (provisional: every Jira-bound type), each over **effective** bindings; under a `LOCAL_PREFIX` override the descriptor's own pattern and prefix stay read forms, so ids minted before the override still resolve |
 | `parent key` | `--parent KEY`, each batch entry's `parent_key` | the parent-bearing type (`batch.extra_fields` lists `parent_key`) whose `parent_key_pattern_effective` full-matches it (the alignment `condition.prefix` as tie-break among several claimants); batch entries' parents are read only while a family scope is open; no claimant while every scoped type is parent-bearing → exit 1 naming the patterns, otherwise ignored (the task schema judges it at write time) |
 | `jql project` | `--jql QUERY` | each comparable positive `project` value (`= X`, `in (X, Y)`; negated clauses, names, numeric ids and clause-shaped text inside a quoted literal skipped) → the type bound to it; two values naming two types → conflict; an unbound value → exit 1 naming the projects; `issuetype` is not read — `snapshot_fetch.py` cross-checks it after resolution |
+| `workspace default` | nothing above, and a workspace default type | `RFE_CREATOR_DEFAULT_TYPE` (honoured in every mode; it wins over the file), else — interactive runs of the CLI only — the `default_type:` of the `--workspace-root` `rfe-creator.yaml` (`TypeRegistry.workspace_default_type()`; a headless run ignores it with the one stderr line). Every signal above wins silently; a family with two or more members is ambiguous over them exactly as `--type <family>` with no signal (headless: exit 3 naming `--type <member> or --project <KEY>`); an unknown name → exit 1 (`ERROR: unknown type 'epic' (RFE_CREATOR_DEFAULT_TYPE); registered types: …`) whatever decides the run, before anything is written. A `resolve`-CLI rung: the entry scripts pass no default (`resolve(default_type=None)`) — the skills hand them `--type` after Step 0 — so their legacy default is unchanged |
 | `legacy default` | nothing | `rfe`, when registered |
 
 Two or more deterministic signals naming different types are a hard error (`conflicting type
 signals: RFE-1 -> rfe, INIT-2 -> initiative-rhaistrat`, exit 1), never a question, also under an explicit
 `--type`. An id no registered type owns (`foo`, a lower-case key) is no signal in an interactive run
-(the ladder falls through to the legacy default); in a headless run with neither `--type` nor a
+(the ladder falls through to the workspace default, else the legacy default); in a headless run with neither `--type` nor a
 batch `type:` it is a hard error, exit 1 (D5: headless never guesses) — an `--artifact` stem is never
 held to that rule. Provisional-only candidates (a key from a project no type is bound to, `KONFLUX-12`)
 resolve when they single out one type; otherwise the run is **ambiguous**: headless → `ERROR:
@@ -627,7 +644,9 @@ change can be told apart from a model change from the report alone. Neither head
 **Trust boundary, restated.** The writers read `RFE_CREATOR_BINDING_<TYPE>_*` only — in a
 headless or CI run protected CI variables — and refuse the bare `JIRA_PROJECT` / `JIRA_ISSUE_TYPE`
 shorthand (step 2); the workspace `rfe-creator.yaml` is a `resolve`-CLI source only (honoured in
-an interactive run of the CLI, ignored in a headless one), never read by a writer. With no
+an interactive run of the CLI, ignored in a headless one), never read by a writer — an
+interactive skill hands its overrides on as the typed variables of the launch block's
+`BINDING_ENV` (empty in a headless run). With no
 override set every effective value equals
 the descriptor value: the same dry-run plan, the same tracker calls, the same files — held by
 the emulator suites' unchanged goldens and `tests/test_schemas_golden.py`; the overridden-project
@@ -801,12 +820,14 @@ whose `parent_key_patterns` exist for split children only) requests no `parent` 
 fetch skeleton's MCP fallback carries the same rule through the `PARENT_FIELD` / `PARENT_KEY_SET`
 launch vars (both render empty for every other type, so its text is byte-identical). The typed
 prose names the same facts through two more launch vars instead of a project literal: `PROJECT`,
-the descriptor's `identity.jira.project` (`identity.github.repo` for a github tracker), and
+the effective `identity.jira.project` (`identity.github.repo` for a github tracker) — the
+descriptor's value with nothing overridden, the `RFE_CREATOR_BINDING_<TYPE>_PROJECT` /
+workspace-file project the writers act on otherwise (AISDLC-947) — and
 `PARENT_KEY_PREFIX`, those condition prefixes joined by ` or ` (`RHAISTRAT-` for the Initiative,
 empty for `rfe` like `PARENT_FIELD`; the prose reads it as one span — "does not start with
 `RHAISTRAT-`" — so a second prefix would render `A- or B-` there, the `PARENT_KEY_SET` shape).
-Both are the DESCRIPTOR's values, never the binding overlay — exactly like `KEY_PREFIX`, the write
-prefix — and the typed files name their task and review directories as `{TASKS_DIR}` /
+`PARENT_KEY_PREFIX` is the DESCRIPTOR's value, never the binding overlay — exactly like
+`KEY_PREFIX`, the write prefix — and the typed files name their task and review directories as `{TASKS_DIR}` /
 `{REVIEWS_DIR}`, so a type family's shared prose (`types/initiative/dimensions/`, `prompts/`)
 renders for each member's own project and names no project and no task or review directory
 itself. The parent's
