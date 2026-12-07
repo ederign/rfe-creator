@@ -38,9 +38,14 @@ case "$CACHE_ROOT" in
 esac
 # Create the directory first, then compare its physical path: this canonicalizes symlinks
 # and ".." even where the path did not exist yet (a textual prefix check would miss a
-# path that resolves inside the target).
-CACHE_EXISTED=0
-[ -d "$CACHE_ROOT" ] && CACHE_EXISTED=1
+# path that resolves inside the target). Remember the components this run creates, so a
+# rejected cache location leaves no empty directories inside the checkout.
+MISSING_DIRS=()
+probe="$CACHE_ROOT"
+while [ ! -d "$probe" ]; do
+  MISSING_DIRS+=("$probe")
+  probe="$(dirname "$probe")"
+done
 if ! mkdir -p "$CACHE_ROOT"; then
   echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
   exit 2
@@ -58,7 +63,7 @@ for root in "${GUARD_ROOTS[@]}"; do
     "$root/"*)
       echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
       echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
-      [ "$CACHE_EXISTED" -eq 1 ] || rmdir -- "$CACHE_REAL" 2>/dev/null || true
+      for d in "${MISSING_DIRS[@]}"; do rmdir -- "$d" 2>/dev/null || true; done
       exit 2
       ;;
   esac
@@ -74,7 +79,7 @@ REPO_URL="https://github.com/$REPO_SLUG"
 CACHE_LOCK="$CACHE_ROOT/.lock.architecture-context"
 CACHE_LOCK_HELD=0
 acquire_cache_lock() {
-  local waited=0 holder=""
+  local waited=0 holder="" reclaimer=""
   chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
@@ -83,20 +88,37 @@ acquire_cache_lock() {
       exit 1
     fi
     if mkdir "$CACHE_LOCK.reclaim" 2>/dev/null; then
+      # Record the reclaim holder's pid, so a reclaimer killed mid-window is reclaimed.
+      printf '%s\n' "$$" > "$CACHE_LOCK.reclaim/pid" 2>/dev/null || true
       holder=""
       [ -s "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
       if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } \
         || { [ -z "$holder" ] && [ "$waited" -ge 5 ]; }; then
         echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid ${holder:-none})" >&2
         rm -rf -- "$CACHE_LOCK"
-        rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+        rm -rf -- "$CACHE_LOCK.reclaim"
         continue
       fi
-      rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+      rm -rf -- "$CACHE_LOCK.reclaim"
+    else
+      # Another reclaimer holds (or died holding) the reclaim mutex.
+      reclaimer=""
+      [ -s "$CACHE_LOCK.reclaim/pid" ] \
+        && reclaimer="$(cat "$CACHE_LOCK.reclaim/pid" 2>/dev/null)"
+      if { [ -n "$reclaimer" ] && ! kill -0 "$reclaimer" 2>/dev/null; } \
+        || { [ -z "$reclaimer" ] && [ "$waited" -ge 5 ]; }; then
+        echo "WARN: removing stale dependency cache reclaim lock (pid ${reclaimer:-none})" >&2
+        rm -rf -- "$CACHE_LOCK.reclaim"
+        continue
+      fi
     fi
     sleep 1
   done
-  printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null || true
+  if ! printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null; then
+    rm -rf -- "$CACHE_LOCK"
+    echo "ERROR: could not record the dependency cache lock pid in $CACHE_LOCK" >&2
+    exit 1
+  fi
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
@@ -141,14 +163,26 @@ else
   git -C "$SOURCE_DIR" sparse-checkout set "architecture/$LATEST" "overlays"
 fi
 
-if [ ! -d "$SOURCE_DIR/architecture/$LATEST" ]; then
-  echo "ERROR: Architecture $LATEST not found in $SOURCE_DIR" >&2
-  exit 1
-fi
-
 # A symlinked .context would send the recursive replace through it, so refuse one first.
 if [ -L ".context" ]; then
   echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
+  exit 1
+fi
+
+if [ ! -d "$SOURCE_DIR/architecture/$LATEST" ]; then
+  # No source (the clone failed, an offline run): keep a tree already vendored for this
+  # version rather than leaving the caller without context.
+  if [ -d "$CONTEXT_DIR/architecture/$LATEST" ]; then
+    echo "WARN: no cached architecture context at $SOURCE_DIR; keeping the existing $CONTEXT_DIR as is" >&2
+    find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+    echo "$LATEST" > "$CONTEXT_DIR/LATEST_VERSION" || {
+      echo "ERROR: could not write $CONTEXT_DIR/LATEST_VERSION" >&2
+      exit 1
+    }
+    echo "Architecture context ready: $CONTEXT_DIR/architecture/$LATEST"
+    exit 0
+  fi
+  echo "ERROR: Architecture $LATEST not found in $SOURCE_DIR" >&2
   exit 1
 fi
 

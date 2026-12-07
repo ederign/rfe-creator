@@ -121,11 +121,26 @@ def test_a_source_without_the_detected_version_fails(wd, tmp_path, curl_shim):
     result = _run(wd, cache, curl_shim)
 
     assert result.returncode == 1
-    assert f"Architecture {LATEST} not found" in result.stderr
+    assert f"ERROR: Architecture {LATEST} not found" in result.stderr
     assert (
         not (wd / ".context" / "architecture-context").exists()
         or not (wd / ".context" / "architecture-context" / "LATEST_VERSION").exists()
     )
+
+
+def test_no_source_keeps_an_existing_vendored_tree(wd, tmp_path, curl_shim):
+    """Offline with a cache that lacks the version: the tree already vendored is kept."""
+    ctx = wd / ".context" / "architecture-context"
+    _write(str(ctx / "architecture" / LATEST / "PLATFORM.md"), "# kept\n")
+    cache = tmp_path / "stale-cache"
+    _write(str(cache / "architecture-context" / "architecture" / "rhoai-3.3" / "P.md"), "x\n")
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 0, result.stderr
+    assert "keeping the existing .context/architecture-context as is" in result.stderr
+    assert (ctx / "architecture" / LATEST / "PLATFORM.md").read_text() == "# kept\n"
+    assert (ctx / "LATEST_VERSION").read_text().strip() == LATEST
 
 
 def test_skip_bootstrap_short_circuits(wd, tmp_path):

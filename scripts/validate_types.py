@@ -1521,14 +1521,13 @@ def cross_type_findings(registry, env):
                     [name_a, name_b],
                 )
 
-    # (6) ONE external rubric checkout: bootstrap.sh clones the
-    #     descriptor's pipeline.rubric.repo into ONE fixed dir, .context/assess-rfe,
-    #     and checks out ONE pipeline.rubric.ref. So (6a) every descriptor with an
-    #     external rubric must name the same repository — a second external repo
-    #     would validate and then load the other repo's rubric at the shared path
-    #     (CWE-345); it needs bootstrap support (a checkout per repo) first — and
-    #     (6b) descriptors sharing that repo must pin the same commit. Repositories
-    #     are compared by canonical identity (canonical_rubric_repo), so
+    # (6) ONE external rubric tree per run: the bootstrap keeps a checkout per repository
+    #     in its cache, but materializes exactly ONE of them into .context/assess-rfe for
+    #     the requested type. So (6a) every descriptor with an external rubric must name the
+    #     same repository — a second external repo would validate and then load the other
+    #     repo's rubric at the shared path (CWE-345); it needs a single-tree materialization
+    #     policy first — and (6b) descriptors sharing that repo must pin the same commit.
+    #     Repositories are compared by canonical identity (canonical_rubric_repo), so
     #     `fullsend-ai/assess-rfe`, `https://github.com/fullsend-ai/assess-rfe`
     #     and `...assess-rfe.git` are one repo, and only the canonical key is ever
     #     printed (a URL's userinfo is dropped from it). Only well-formed refs take

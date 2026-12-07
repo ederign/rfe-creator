@@ -382,7 +382,10 @@ def _materialized_commit(root):
     ``.context/assess-rfe.commit``. Absent or malformed -> None.
     """
     try:
-        value = (Path(root).parent / RUBRIC_COMMIT_MARKER).read_text(encoding="utf-8").strip()
+        tree = Path(root)
+        if not tree.is_dir():
+            return None
+        value = (tree.parent / RUBRIC_COMMIT_MARKER).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return None
     return value if _SHA_RE.fullmatch(value) else None
@@ -419,7 +422,7 @@ def _rubric_provenance(entry_type, env=None, context_dir=None, workspace_root=No
         "ref": ref,
         "path": desc.get("pipeline.rubric.path", None),
         "source": "env" if (repo_override or ref_override) else "descriptor",
-        "commit": _materialized_commit(context_dir) or _head_of_checkout(context_dir),
+        "commit": _head_of_checkout(context_dir) or _materialized_commit(context_dir),
     }
 
 

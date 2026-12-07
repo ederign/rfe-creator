@@ -2041,6 +2041,19 @@ class TestProvenanceHeader:
         rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
         assert rubric["commit"] == head
 
+    def test_a_readable_checkout_head_wins_over_a_stale_marker(
+        self, art_dir, tmp_path, monkeypatch
+    ):
+        """The committed revision is what the scorer read; a leftover marker must not
+        override a checkout that still answers for itself."""
+        self._one_rfe(art_dir)
+        tree = tmp_path / ".context" / "assess-rfe"
+        head = self._git_repo(tree)
+        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text("a" * 40 + "\n")
+        monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
+        rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
+        assert rubric["commit"] == head
+
     def test_a_malformed_commit_marker_is_ignored(self, art_dir, tmp_path, monkeypatch):
         self._one_rfe(art_dir)
         tree = tmp_path / ".context" / "assess-rfe"

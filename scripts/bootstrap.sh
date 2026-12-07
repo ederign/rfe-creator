@@ -293,9 +293,14 @@ case "$CACHE_ROOT" in
 esac
 # Create the directory first, then compare its physical path: this canonicalizes symlinks
 # and ".." even where the path did not exist yet (a textual prefix check would miss a
-# path that resolves inside the target).
-CACHE_EXISTED=0
-[ -d "$CACHE_ROOT" ] && CACHE_EXISTED=1
+# path that resolves inside the target). Remember the components this run creates, so a
+# rejected cache location leaves no empty directories inside the checkout.
+MISSING_DIRS=()
+probe="$CACHE_ROOT"
+while [ ! -d "$probe" ]; do
+  MISSING_DIRS+=("$probe")
+  probe="$(dirname "$probe")"
+done
 if ! mkdir -p "$CACHE_ROOT"; then
   echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
   exit 2
@@ -316,7 +321,7 @@ for root in "${GUARD_ROOTS[@]}"; do
     "$root/"*)
       echo "ERROR: the dependency cache ($CACHE_REAL) is inside the uploaded checkout ($root)" >&2
       echo "       Set RFEC_CONTEXT_CACHE to a path outside it: nested Git checkouts are rejected at upload." >&2
-      [ "$CACHE_EXISTED" -eq 1 ] || rmdir -- "$CACHE_REAL" 2>/dev/null || true
+      for d in "${MISSING_DIRS[@]}"; do rmdir -- "$d" 2>/dev/null || true; done
       exit 2
       ;;
   esac
@@ -325,13 +330,12 @@ done
 SOURCE_DIR=""
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
-# the pin and the materialization. mkdir is atomic and portable where flock is not; the
 # the pin and the materialization. mkdir is atomic and portable where flock is not. The
 # holder's pid makes a lock left by a killed run reclaimable; reclamation runs under a
 # second mutex and re-reads the holder there, so two waiters cannot delete a replacement
 # lock (the new owner's pid is live by the time the mutex is held).
 acquire_cache_lock() {
-  local waited=0 holder=""
+  local waited=0 holder="" reclaimer=""
   chmod 700 "$CACHE_ROOT" 2>/dev/null || true
   while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
     waited=$((waited + 1))
@@ -340,20 +344,37 @@ acquire_cache_lock() {
       exit 1
     fi
     if mkdir "$CACHE_LOCK.reclaim" 2>/dev/null; then
+      # Record the reclaim holder's pid, so a reclaimer killed mid-window is reclaimed.
+      printf '%s\n' "$$" > "$CACHE_LOCK.reclaim/pid" 2>/dev/null || true
       holder=""
       [ -s "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
       if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } \
         || { [ -z "$holder" ] && [ "$waited" -ge 5 ]; }; then
         echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid ${holder:-none})" >&2
         rm -rf -- "$CACHE_LOCK"
-        rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+        rm -rf -- "$CACHE_LOCK.reclaim"
         continue
       fi
-      rmdir "$CACHE_LOCK.reclaim" 2>/dev/null
+      rm -rf -- "$CACHE_LOCK.reclaim"
+    else
+      # Another reclaimer holds (or died holding) the reclaim mutex.
+      reclaimer=""
+      [ -s "$CACHE_LOCK.reclaim/pid" ] \
+        && reclaimer="$(cat "$CACHE_LOCK.reclaim/pid" 2>/dev/null)"
+      if { [ -n "$reclaimer" ] && ! kill -0 "$reclaimer" 2>/dev/null; } \
+        || { [ -z "$reclaimer" ] && [ "$waited" -ge 5 ]; }; then
+        echo "WARN: removing stale dependency cache reclaim lock (pid ${reclaimer:-none})" >&2
+        rm -rf -- "$CACHE_LOCK.reclaim"
+        continue
+      fi
     fi
     sleep 1
   done
-  printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null || true
+  if ! printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null; then
+    rm -rf -- "$CACHE_LOCK"
+    echo "ERROR: could not record the dependency cache lock pid in $CACHE_LOCK" >&2
+    exit 1
+  fi
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
@@ -492,9 +513,13 @@ fi
 
 # Key the cache by the resolved repository, so an ad-hoc ASSESS_RFE_REPO run cannot inherit
 # a checkout of the descriptor's repository (or fail on a pin only the other one has). The
-# key is a hash: a repository URL may carry a credential, and the path must not. Without git
-# (an offline container with a tree already vendored) fall back to the unkeyed directory.
-if SOURCE_KEY="$(printf '%s' "$ASSESS_REPO" | git hash-object --stdin 2>/dev/null)" \
+# key is a hash: a repository URL may carry a credential, and the path must not. Trailing
+# "/" and ".git" are stripped first, so equivalent spellings of one repository share a
+# checkout (validate_types rule 6 treats them as one). Without git (an offline container
+# with a tree already vendored) fall back to the unkeyed directory.
+SOURCE_KEY_URL="${ASSESS_REPO%/}"
+SOURCE_KEY_URL="${SOURCE_KEY_URL%.git}"
+if SOURCE_KEY="$(printf '%s' "$SOURCE_KEY_URL" | git hash-object --stdin 2>/dev/null)" \
   && [ -n "$SOURCE_KEY" ]; then
   SOURCE_DIR="$CACHE_ROOT/assess-rfe-$SOURCE_KEY"
 else
@@ -610,8 +635,11 @@ if [ -L ".context" ]; then
 fi
 rm -f -- "$WORK_DIR/$CONTEXT_DIR.commit"
 if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
-  if ! rm -rf -- "$CONTEXT_DIR" || ! mkdir -p -- "$CONTEXT_DIR"; then
-    echo "ERROR: could not prepare $CONTEXT_DIR for the vendored tree" >&2
+  # Export into a staging sibling and swap it in only after the pipeline succeeds: a
+  # failed export must not leave the workspace without the tree it already had.
+  STAGE="$WORK_DIR/$CONTEXT_DIR.stage.$$"
+  if ! rm -rf -- "$STAGE" || ! mkdir -p -- "$STAGE"; then
+    echo "ERROR: could not prepare a staging directory for the vendored tree" >&2
     exit 1
   fi
   # One export pipeline: tracked files at HEAD for an owned checkout, everything but .git
@@ -622,8 +650,14 @@ if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
   else
     export_cmd=(tar -C "$SOURCE_DIR" -cf - --exclude=.git .)
   fi
-  if ! ( set -o pipefail; "${export_cmd[@]}" | tar -xf - -C "$WORK_DIR/$CONTEXT_DIR" ); then
+  if ! ( set -o pipefail; "${export_cmd[@]}" | tar -xf - -C "$STAGE" ); then
+    rm -rf -- "$STAGE"
     echo "ERROR: could not materialize assess-rfe from $SOURCE_DIR" >&2
+    exit 1
+  fi
+  if ! rm -rf -- "$CONTEXT_DIR" || ! mv -- "$STAGE" "$CONTEXT_DIR"; then
+    rm -rf -- "$STAGE"
+    echo "ERROR: could not replace $CONTEXT_DIR with the vendored tree" >&2
     exit 1
   fi
   # Record the commit beside the vendored tree (not inside it, so it stays pristine) for

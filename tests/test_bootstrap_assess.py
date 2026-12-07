@@ -350,6 +350,25 @@ class TestTypeValidation:
         assert "removing stale dependency cache lock" in stderr
         assert not lock.exists()
 
+    def test_a_stale_reclaim_mutex_is_reclaimed(self, fake_checkout):
+        """A reclaimer killed mid-window leaves `.reclaim`; it must not wedge the cache."""
+        _add_rfe_assets(fake_checkout)
+        dead_pid = subprocess.run(
+            ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        lock = fake_checkout.parent / (".lock." + fake_checkout.name)
+        os.makedirs(lock)
+        (lock / "pid").write_text(dead_pid + "\n")
+        reclaim = fake_checkout.parent / (".lock." + fake_checkout.name + ".reclaim")
+        os.makedirs(reclaim)
+        (reclaim / "pid").write_text(dead_pid + "\n")
+
+        _, stderr, rc = _run()
+
+        assert rc == 0, stderr
+        assert "removing stale dependency cache reclaim lock" in stderr
+        assert not lock.exists() and not reclaim.exists()
+
     def test_concurrent_runs_serialize_on_the_cache_lock(self, fake_checkout):
         """Two runs on one host share the cache; the lock keeps them from stepping on the
         vendored tree. The plugin layout is pre-linked so the test exercises the cache
