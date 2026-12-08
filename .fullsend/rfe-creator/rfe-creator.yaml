@@ -18,9 +18,6 @@ host_files:
     expand: true
   - src: ${GOOGLE_APPLICATION_CREDENTIALS}
     dest: /tmp/.gcp-credentials.json
-    # A service-account key outlives the run; fullsend >= 0.57.0 (#9508)
-    # requires this opt-in to mount it.
-    allow_durable: true
 
 # Not needed when running from the rfe-creator repository
 # skills:

@@ -40,6 +40,7 @@ EXPECTED_DIFF = {
     "env.runner.JIRA_TOKEN",
     "openshell.profiles",
     "providers",
+    "host_files",
 }
 
 
@@ -76,6 +77,9 @@ def _compose(base, child):
             out[k] = {**base.get(k, {}), **v}
         elif k == "providers":
             out[k] = _merge_list(base.get(k, []), v, "name")
+        elif k == "host_files":
+            child_dests = {e["dest"] for e in v}
+            out[k] = [e for e in base.get(k, []) if e.get("dest") not in child_dests] + list(v)
         elif k == "openshell":
             out[k] = {
                 **base.get(k, {}),
@@ -115,6 +119,7 @@ def test_eval_sets_only_the_listed_keys():
         "env",
         "openshell",
         "providers",
+        "host_files",
     }, (
         "the eval child inherits everything else from rfe-creator.yaml; `model` comes from "
         "`fullsend run --model`"
@@ -144,6 +149,20 @@ def test_composed_lists_swap_only_the_jira_entries():
     assert composed["openshell"]["profiles"] == base_profiles + [
         "rfe-creator/jira-profile-eval.yaml"
     ]
+
+
+def test_eval_opts_the_durable_credential_mount_in_only_for_eval():
+    # fullsend >= 0.57.0 (#9508) refuses a durable credential host file without
+    # the opt-in. The base stays gated for ordinary runs; only the eval child,
+    # which needs the raw key as its Vertex credential, opts in — by copying the
+    # base entry and adding allow_durable (the harness-reference's opt-in rule).
+    base = _load(PRODUCTION)
+    composed = _compose(base, _load(EVAL))
+    key = "/tmp/.gcp-credentials.json"
+    base_entry = next(e for e in base["host_files"] if e["dest"] == key)
+    composed_entry = next(e for e in composed["host_files"] if e["dest"] == key)
+    assert "allow_durable" not in base_entry
+    assert composed_entry == {**base_entry, "allow_durable": True}
 
 
 def test_eval_values():
