@@ -2742,6 +2742,21 @@ class TestSkillLayer:
         )
         assert (block["PARENT_KEY_PREFIX"] == "") is ("alignment" not in ctx.dims)
 
+    def test_initiative_family_prose_names_the_outcome_by_parent_key_prefix(self):
+        # rows: none (#342) — PROJECT is the project the Initiative is filed in, while the
+        # Outcome parent is the key family the alignment condition reads (PARENT_KEY_PREFIX);
+        # the two differ for a member whose Outcomes live in another project, so no family
+        # line names the Outcome through {PROJECT}.
+        root = REPO_ROOT / "types" / "initiative"
+        offending = [
+            f"{path.relative_to(REPO_ROOT)}:{n}"
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if "{PROJECT}" in line and "Outcome" in line
+        ]
+        assert offending == [], offending
+
     def test_fetch_agent_companions(self, ctx):
         # rows: 226 — one Tier-1 fetch skeleton: step 1 is `fetch_issue.py {KEY} --fetch-all
         # artifacts --type <t>` (TYPE_FLAG), the MCP fallback runs only on exit 2, the comments
