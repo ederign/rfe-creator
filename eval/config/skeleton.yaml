@@ -194,7 +194,9 @@ outputs:
           needs_attention_source (feasibility/alignment/rubric/classification/agent, optional),
           needs_attention_dimension (a score field, optional),
           scores.${gen.score_fields_slash} (each 0-2),
-          before_score, before_scores (pre-revision scores).
+          before_score, before_scores (pre-revision scores),
+          before_recommendation (optional: the first review's split verdict, kept
+          when the split step rewrites it to revise).
         ${fragment.outputs.review_files}
         {ID}-split-status.yaml: Written only for splits; contains
           action (split/no-split), children list, reason.
@@ -1046,9 +1048,11 @@ judges:
       exactly: on a 0-2 scale a tolerance of 1 could only fail an opposite extreme, so
       score_tolerance is not used here), expected_pass (total >= 7 with no zero, on
       before_scores) and expected_recommendation (revise: auto-revised or a revise
-      recommendation; split: the first review said split, read from the
-      <ID>-split-status.yaml the split step writes for every split verdict, because
-      the step rewrites a no-split or childless split to revise in the review itself;
+      recommendation; split: the first review said split, read from the review's
+      before_recommendation, which split_collect.py writes before it rewrites a no-split
+      or childless split to revise, and which survives re-reviews; it lives on the case's
+      own review file, so batch mode, where split children are attributed to no case,
+      grades it the same, with no reliance on task-file counts or child ordering;
       reject: a reject recommendation with no revision; submit: submitted without
       revision; reclassify: a reclassify recommendation, which the pipeline holds, so
       the first review is the final one). An unknown expected_recommendation fails
@@ -1121,18 +1125,18 @@ judges:
           (matches if got == want_pass else problems).append(line)
       if want_rec:
           final = fm.get("recommendation")
-          item_id = name[: -len("-review.md")]
-          split_said = f"${type.dirs.reviews}/{item_id}-split-status.yaml" in files
+          # the first review's verdict where a later step rewrote it (split -> revise)
+          first_rec = fm.get("before_recommendation") or final
           got = {
-              "revise": revised or final in ("revise", "autorevise_reject"),
-              "split": final == "split" or split_said,
-              "reject": final == "reject" and not revised,
-              "submit": final == "submit" and not revised,
-              "reclassify": final == "reclassify",
+              "revise": revised or first_rec in ("revise", "autorevise_reject"),
+              "split": first_rec == "split",
+              "reject": first_rec == "reject" and not revised,
+              "submit": first_rec == "submit" and not revised,
+              "reclassify": first_rec == "reclassify",
           }[want_rec]
           line = (
-              f"recommendation: expected {want_rec}; review says {final}, "
-              f"auto_revised={revised}, split status {'present' if split_said else 'absent'}"
+              f"recommendation: expected {want_rec}; first review {first_rec}, "
+              f"final {final}, auto_revised={revised}"
           )
           (matches if got else problems).append(line)
       if problems:

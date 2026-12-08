@@ -61,6 +61,7 @@ def _run(outputs, typ="rfe"):
 
 
 def _outputs(annotations, typ="rfe", n_tasks=1, split_status=False, **fm):
+    # split_status only adds the split step's status file: the check must not read it
     _, _, reviews, tasks, prefix = CONFIGS[typ]
     files = {f"{reviews}/{prefix}-001-review.md": f"---\n{yaml.safe_dump(fm)}---\n\n## Review\n"}
     for i in range(n_tasks):
@@ -133,37 +134,52 @@ def test_expected_pass_uses_the_first_review():
 
 
 @pytest.mark.parametrize(
-    "rec, fm, split_status, ok",
+    "rec, fm, ok",
     [
-        ("split", {"recommendation": "split"}, False, True),
-        # the split step rewrote a no-split (or childless) split to revise: the status file
-        # it writes for every split verdict still says the first review split
-        ("split", {"recommendation": "revise"}, True, True),
-        ("split", {"recommendation": "submit", "auto_revised": False}, False, False),
-        ("revise", {"recommendation": "submit", "auto_revised": True}, False, True),
-        ("revise", {"recommendation": "submit", "auto_revised": False}, False, False),
-        ("reject", {"recommendation": "reject"}, False, True),
+        ("split", {"recommendation": "split"}, True),
+        # split_collect.py rewrote a no-split (or childless) split to revise after recording
+        # the first review's verdict: the label is about the first review
+        ("split", {"recommendation": "revise", "before_recommendation": "split"}, True),
+        # ... and a rewrite with nothing recorded is not a first-review split
+        ("split", {"recommendation": "revise"}, False),
+        ("split", {"recommendation": "submit", "auto_revised": False}, False),
+        # a first-review split that was rewritten to revise is not a first-review revise
+        ("revise", {"recommendation": "revise", "before_recommendation": "split"}, False),
+        ("revise", {"recommendation": "submit", "auto_revised": True}, True),
+        ("revise", {"recommendation": "submit", "auto_revised": False}, False),
+        ("reject", {"recommendation": "reject"}, True),
         # autorevise_reject is written after a regressed RE-review: the first said revise
-        ("reject", {"recommendation": "autorevise_reject", "auto_revised": True}, False, False),
-        ("reject", {"recommendation": "reject", "auto_revised": True}, False, False),
-        ("submit", {"recommendation": "submit", "auto_revised": True}, False, False),
-        ("submit", {"recommendation": "submit", "auto_revised": False}, False, True),
-        ("reclassify", {"recommendation": "reclassify"}, False, True),
-        ("reclassify", {"recommendation": "submit", "auto_revised": False}, False, False),
-        ("reclassify", {"recommendation": "revise", "auto_revised": True}, False, False),
+        ("reject", {"recommendation": "autorevise_reject", "auto_revised": True}, False),
+        ("reject", {"recommendation": "reject", "auto_revised": True}, False),
+        ("submit", {"recommendation": "submit", "auto_revised": True}, False),
+        ("submit", {"recommendation": "submit", "auto_revised": False}, True),
+        ("reclassify", {"recommendation": "reclassify"}, True),
+        ("reclassify", {"recommendation": "submit", "auto_revised": False}, False),
+        ("reclassify", {"recommendation": "revise", "auto_revised": True}, False),
     ],
 )
-def test_expected_recommendation(rec, fm, split_status, ok):
-    out = _outputs({"expected_recommendation": rec}, split_status=split_status, **fm)
-    passed, msg = _run(out)
+def test_expected_recommendation(rec, fm, ok):
+    passed, msg = _run(_outputs({"expected_recommendation": rec}, **fm))
     assert passed is ok, msg
 
 
-def test_several_task_files_are_not_a_split():
-    # batch mode attributes no split children to the case: task files are no evidence
+@pytest.mark.parametrize("typ", sorted(CONFIGS))
+def test_split_is_read_from_before_recommendation_in_batch_mode(typ):
+    # batch mode: split children get ids after the batch and reach no case, so the case holds
+    # only the parent review (rewritten to revise) and its single task file; the preserved
+    # verdict alone decides, with no task-file count or child ordering involved
     ann = {"expected_recommendation": "split"}
-    passed, msg = _run(_outputs(ann, n_tasks=3, recommendation="submit"))
-    assert passed is False and "split status absent" in msg
+    out = _outputs(ann, typ=typ, recommendation="revise", before_recommendation="split")
+    passed, msg = _run(out, typ=typ)
+    assert passed is True and "first review split, final revise" in msg, msg
+
+
+@pytest.mark.parametrize("typ", sorted(CONFIGS))
+def test_task_file_count_and_status_file_are_not_split_evidence(typ):
+    ann = {"expected_recommendation": "split"}
+    out = _outputs(ann, typ=typ, n_tasks=3, split_status=True, recommendation="submit")
+    passed, msg = _run(out, typ=typ)
+    assert passed is False and "first review submit" in msg, msg
 
 
 def test_unknown_recommendation_label_fails_loudly():
@@ -229,8 +245,10 @@ def _shipped_cases():
             yield pytest.param(typ, ann, id=f"{typ}-{os.path.basename(case)[:8]}")
 
 
-def _correct_first_review(typ, ann):
-    """The minimal first review a correct pipeline writes for these labels."""
+def _correct_first_review(typ, ann, split_rewritten=False):
+    """The minimal first review a correct pipeline writes for these labels. With
+    split_rewritten, a first-review split that the split step rewrote to revise after
+    recording the verdict (batch mode: the children reach no case)."""
     fields = list(DESCS[typ].score_fields)
     before = {f: 2 for f in fields}
     before.update({k: v for k, v in (ann.get("expected_scores") or {}).items() if v is not None})
@@ -240,12 +258,15 @@ def _correct_first_review(typ, ann):
     fm = {"before_scores": before, "recommendation": rec, "auto_revised": rec == "revise"}
     if rec == "revise":
         fm["scores"] = {f: 2 for f in fields}
-    return _outputs(ann, typ=typ, split_status=rec == "split", **fm)
+    if rec == "split" and split_rewritten:
+        fm.update(recommendation="revise", before_recommendation="split")
+    return _outputs(ann, typ=typ, **fm)
 
 
+@pytest.mark.parametrize("split_rewritten", [False, True], ids=["as-reviewed", "split-rewritten"])
 @pytest.mark.parametrize("typ, ann", list(_shipped_cases()))
-def test_shipped_labels_pass_a_correct_first_review(typ, ann):
-    passed, msg = _run(_correct_first_review(typ, ann), typ=typ)
+def test_shipped_labels_pass_a_correct_first_review(typ, ann, split_rewritten):
+    passed, msg = _run(_correct_first_review(typ, ann, split_rewritten), typ=typ)
     assert passed is True, msg
 
 
