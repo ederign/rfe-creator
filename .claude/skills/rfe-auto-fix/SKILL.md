@@ -44,10 +44,10 @@ python3 scripts/type_registry.py launch-vars <type> auto-fix --workspace-root . 
 ### 1. Init
 
 ```bash
-python3 scripts/pipeline_state.py init {TYPE_FLAG} [--batch-size N] [--headless] [--announce-complete]
+python3 scripts/pipeline_state.py init {TYPE_FLAG} --workspace-root . [--batch-size N] [--headless] [--announce-complete]
 ```
 
-Pass `--headless` only when the caller passed it.
+Pass `--headless` only when the caller passed it. `--workspace-root .` records the workspace file's `bindings:` in the pipeline state (an interactive run only), so the launch blocks the dispatcher prints for the delegated fetch, review and revise agents carry the same `PROJECT` and `BINDING_ENV` as the one above.
 
 ### 2. IDs
 

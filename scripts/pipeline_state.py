@@ -6,7 +6,7 @@ type; the legacy rfe.auto-fix name is a compat shim of it).
 
 Usage:
     python3 scripts/pipeline_state.py init [--type rfe|initiative] [--batch-size N]
-                                          [--headless]
+                                          [--headless] [--workspace-root DIR]
     python3 scripts/pipeline_state.py get-phase
     python3 scripts/pipeline_state.py set-phase <PHASE>
     python3 scripts/pipeline_state.py get-phase-config
@@ -26,6 +26,7 @@ Usage:
 """
 
 import argparse
+import copy
 import glob
 import json
 import os
@@ -36,6 +37,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import yaml
 
@@ -273,8 +275,17 @@ PIPELINE_TYPES = _pipeline_types(_TYPES)
 
 
 def _launch_block(state):
-    """The type's launch block for the auto-fix stage (KEY, value) pairs; cached per type."""
+    """The type's launch block for the auto-fix stage (KEY, value) pairs; cached per type.
+
+    An interactive run that passed ``init --workspace-root`` carries the workspace file's
+    ``bindings:`` in the state (``workspace_bindings``): the block then renders the effective
+    ``PROJECT`` and ``BINDING_ENV`` (AISDLC-947), so the delegated agents write to the
+    workspace's project. That block is never cached — it depends on the state, not the type.
+    """
     ptype = state.get("type", "rfe")
+    workspace = state.get("workspace_bindings")
+    if workspace:
+        return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace)
     if ptype not in _LAUNCH_BLOCKS:
         _LAUNCH_BLOCKS[ptype] = type_registry.launch_vars(_TYPES.get(ptype), "auto-fix")
     return _LAUNCH_BLOCKS[ptype]
@@ -882,6 +893,9 @@ def _validate_state_values(state):
     cycle = state.get("reassess_cycle", 0)
     if not isinstance(cycle, int) or isinstance(cycle, bool) or cycle < 0:
         problems.append("reassess_cycle is not a non-negative integer")
+    workspace = state.get("workspace_bindings")
+    if workspace is not None and not isinstance(workspace, dict):
+        problems.append("workspace_bindings is not a mapping")
     if problems:
         print("[validate-state] refusing to run: " + "; ".join(problems), file=sys.stderr)
         sys.exit(1)
@@ -1540,6 +1554,9 @@ def cmd_init(args):
     parser.add_argument("--batch-size", type=int, default=50)
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--announce-complete", action="store_true")
+    # The directory holding rfe-creator.yaml (AISDLC-947). Honoured in an interactive run only:
+    # a headless or CI run ignores the file, as `launch-vars` does.
+    parser.add_argument("--workspace-root", default=None)
     opts = parser.parse_args(args)
     missing = _missing_engine_stages(opts.type)
     if missing:
@@ -1576,6 +1593,16 @@ def cmd_init(args):
         # re-run refills that slot instead of allocating a second one.
         "retry_batch": None,
     }
+    if opts.workspace_root:
+        try:
+            registry = copy.copy(_TYPES)
+            registry.workspace_root = Path(opts.workspace_root).expanduser()
+            registry.headless = opts.headless
+            workspace = registry.workspace_bindings()
+        except type_registry.RegistryError as exc:
+            parser.exit(2, f"{parser.prog}: error: {exc}\n")
+        if workspace:
+            state["workspace_bindings"] = workspace
     _save_state(state)
     _export_headless_marker(state)
     print(f"Initialized pipeline state: type={opts.type} batch_size={opts.batch_size}")

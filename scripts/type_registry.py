@@ -2131,47 +2131,53 @@ def resolve(
         n for n in registered if "parent_key" in (descs[n].get("batch.extra_fields", None) or [])
     ]
     # A workspace default naming a multi-member family (AISDLC-947) reads the batch entries'
-    # parent_key as `--type <family>` does — they pick the member — but softly: it is the lowest
-    # rung, so a key no member admits is no signal (never an error), and an explicit type,
-    # family or project key above it leaves the entries alone.
+    # parent_key as `--type <family>` does — they pick the member — but softly and last: it is
+    # the lowest rung, so it runs after the ids, the artifact and the JQL project and only when
+    # none of them (nor --parent) decided anything, a key no member admits is no signal (never an
+    # error), and an explicit type, family or project key above it leaves the entries alone.
     default_members = None
     if family is None and chosen is None and default_scope is not None:
         if default_scope[1] is not None:
             default_members = default_scope[2]
+
+    def read_parent_keys(parent_inputs):
+        for label, parent_key, soft in parent_inputs:
+            claim = []
+            for name in bearing:
+                if soft and name not in default_members:
+                    continue
+                pattern = descs[name].parent_key_pattern_effective(env, workspace)
+                if pattern and re.fullmatch(pattern, parent_key):
+                    claim.append(name)
+            if len(claim) > 1:
+                # the alignment condition prefix as tie-break: an Outcome key beats another
+                # member's local split parent
+                prefixed = [
+                    n
+                    for n in claim
+                    if any(
+                        parent_key.startswith(p) for p in descs[n].condition_prefixes("parent_key")
+                    )
+                ]
+                claim = prefixed or claim
+            if not claim:
+                if soft or any(n not in bearing for n in scope):
+                    # a non-bearing type (rfe) is still possible: no signal, the resolved type's
+                    # task schema judges the value at write time as before
+                    continue
+                raise ResolveError(
+                    f"{label} matches no parent-key pattern of "
+                    + ", ".join(
+                        f"{n} ({descs[n].parent_key_pattern_effective(env, workspace)})"
+                        for n in scope
+                    )
+                )
+            take("parent key", label, claim)
+
     parent_inputs = [(f"--parent {k}", k, False) for k in (parent or ())]
     if family is not None:
         parent_inputs += [(f"{batch} item {i} parent_key {k}", k, False) for i, k in batch_parents]
-    elif default_members is not None:
-        parent_inputs += [(f"{batch} item {i} parent_key {k}", k, True) for i, k in batch_parents]
-    for label, parent_key, soft in parent_inputs:
-        claim = []
-        for name in bearing:
-            if soft and name not in default_members:
-                continue
-            pattern = descs[name].parent_key_pattern_effective(env, workspace)
-            if pattern and re.fullmatch(pattern, parent_key):
-                claim.append(name)
-        if len(claim) > 1:
-            # the alignment condition prefix as tie-break: an Outcome key beats another
-            # member's local split parent
-            prefixed = [
-                n
-                for n in claim
-                if any(parent_key.startswith(p) for p in descs[n].condition_prefixes("parent_key"))
-            ]
-            claim = prefixed or claim
-        if not claim:
-            if soft or any(n not in bearing for n in scope):
-                # a non-bearing type (rfe) is still possible: no signal, the resolved type's
-                # task schema judges the value at write time as before
-                continue
-            raise ResolveError(
-                f"{label} matches no parent-key pattern of "
-                + ", ".join(
-                    f"{n} ({descs[n].parent_key_pattern_effective(env, workspace)})" for n in scope
-                )
-            )
-        take("parent key", label, claim)
+    read_parent_keys(parent_inputs)
 
     # jql project (AISDLC-853): each comparable positive project value names the types bound to
     # it; issuetype clauses are not read (members of a family share the issue type, and
@@ -2190,6 +2196,9 @@ def resolve(
                     f"is bound to ({projects_text(scope)})"
                 )
             take("jql project", f"--jql project {value}", owners)
+
+    if default_members is not None and not deterministic:
+        read_parent_keys([(f"{batch} item {i} parent_key {k}", k, True) for i, k in batch_parents])
 
     if chosen is not None:
         conflicts = [(label, names) for _, label, names in deterministic if chosen not in names]

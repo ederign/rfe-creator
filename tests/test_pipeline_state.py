@@ -160,6 +160,51 @@ class TestInit:
             ps.cmd_init([])
         assert not os.path.exists(ps.DISPATCH_MARKER)
 
+    def _init_with_workspace(self, tmp_dir, monkeypatch, *flags):
+        """init --workspace-root over a file binding rfe to KONFLUX, under an empty env (no CI
+        marker: the headless predicate reads the registry's environment)."""
+        import io
+        from contextlib import redirect_stdout
+
+        import type_registry
+
+        monkeypatch.setattr(ps, "_TYPES", type_registry.load(env={}))
+        (tmp_dir / "rfe-creator.yaml").write_text(
+            "bindings:\n  rfe:\n    jira: { project: KONFLUX }\n", encoding="utf-8"
+        )
+        with redirect_stdout(io.StringIO()):
+            ps.cmd_init(["--type", "rfe", "--workspace-root", ".", *flags])
+        return ps._load_state()
+
+    def test_init_workspace_root_carries_the_bindings_into_the_launch_block(
+        self, tmp_dir, monkeypatch
+    ):
+        """The dispatcher's launch blocks (every delegated agent) render the workspace project
+        and BINDING_ENV, not the descriptor binding (AISDLC-947)."""
+        state = self._init_with_workspace(tmp_dir, monkeypatch)
+        assert state["workspace_bindings"] == {"rfe": {"jira": {"project": "KONFLUX"}}}
+        block = dict(ps._launch_block(state))
+        assert block["PROJECT"] == "KONFLUX"
+        assert block["BINDING_ENV"] == "RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX"
+
+    def test_init_workspace_root_is_ignored_headless(self, tmp_dir, monkeypatch):
+        state = self._init_with_workspace(tmp_dir, monkeypatch, "--headless")
+        assert "workspace_bindings" not in state
+        assert dict(ps._launch_block(state))["BINDING_ENV"] == ""
+
+    def test_init_without_workspace_root_keeps_the_descriptor_binding(self, tmp_dir):
+        import io
+        from contextlib import redirect_stdout
+
+        (tmp_dir / "rfe-creator.yaml").write_text(
+            "bindings:\n  rfe:\n    jira: { project: KONFLUX }\n", encoding="utf-8"
+        )
+        with redirect_stdout(io.StringIO()):
+            ps.cmd_init(["--type", "rfe"])
+        state = ps._load_state()
+        assert "workspace_bindings" not in state
+        assert dict(ps._launch_block(state))["BINDING_ENV"] == ""
+
     def test_resets_state_on_reinit(self, tmp_dir):
         """init resets pipeline state even if prior state exists."""
         ps._save_state(make_state(phase="COLLECT", batch=3, reassess_cycle=2))

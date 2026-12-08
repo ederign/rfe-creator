@@ -285,6 +285,48 @@ class TestResolveWorkspaceDefault:
         )
         assert res.ambiguous and res.family == FAMILY
 
+    @pytest.mark.parametrize(
+        "signal, expected",
+        [
+            ({"ids": ["RHAIRFE-1"]}, ("rfe", "id grammar")),
+            ({"artifact": "rfe-tasks/RHAIRFE-1.md"}, ("rfe", "artifact dir")),
+            ({"jql": "project = RHAISTRAT"}, (MEMBER, "jql project")),
+        ],
+        ids=["ids", "artifact", "jql"],
+    )
+    def test_a_default_family_reads_batch_parent_keys_after_the_stronger_signals(
+        self, tmp_path, signal, expected
+    ):
+        """The default-derived parent_key is the lowest rung: ids, an artifact and the JQL
+        project decide the run silently, never a "conflicting type signals" error."""
+        if "artifact" in signal:
+            artifact = tmp_path / signal["artifact"]
+            artifact.parent.mkdir(parents=True)
+            artifact.write_text("body\n", encoding="utf-8")
+            signal = {"artifact": str(artifact)}
+        res = resolve(
+            _two_members(),
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            batch="b.yaml",
+            batch_items=(None, None, [{"prompt": "x", "parent_key": "HOOLI-1"}]),
+            **signal,
+        )
+        assert (res.type_name, res.rung) == expected
+
+    def test_an_explicit_parent_still_decides_before_the_default_batch_parent_keys(self):
+        reg = _two_members()
+        member = [n for n in reg.members(FAMILY) if n != MEMBER][0]
+        res = resolve(
+            reg,
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            parent=("HOOLI-1",),
+            batch="b.yaml",
+            batch_items=(None, None, [{"prompt": "x", "parent_key": "HOOLI-2"}]),
+        )
+        assert (res.type_name, res.rung) == (member, "parent key")
+
     def test_an_explicit_type_leaves_batch_parent_keys_to_the_default_alone(self):
         res = resolve(
             _two_members(),
