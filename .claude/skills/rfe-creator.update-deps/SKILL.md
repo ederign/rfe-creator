@@ -30,7 +30,8 @@ RFEC_CONTEXT_REFRESH=1 bash scripts/bootstrap.sh
 ```
 
 `RFEC_CONTEXT_REFRESH=1` also drops the cached checkout outside the working directory, so a
-corrupt, foreign-owned or interrupted cache does not survive the repair.
+corrupt or interrupted cache does not survive the repair. A cache this account cannot delete
+(another user's) makes the step fail, naming the path and its owner.
 
 ### 2. Update architecture context
 

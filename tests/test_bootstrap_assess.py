@@ -13,6 +13,7 @@ import functools
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +61,35 @@ def _source_dir(cache_root, url):
     return Path(cache_root) / ("assess-rfe-" + _cache_key(url))
 
 
+def _mark_complete(source):
+    """Write the completion marker a successful clone leaves beside a cache entry; an
+    entry without it is treated as an interrupted clone and cloned again."""
+    Path(f"{source}.ok").write_text("")
+
+
+def _lock_scope():
+    """The lock scope the scripts derive: the hostname and, on Linux, the PID namespace."""
+    scope = subprocess.run(["uname", "-n"], capture_output=True, text=True).stdout.strip()
+    scope = scope or "localhost"
+    try:
+        ns = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return scope
+    return f"{scope}-pidns{''.join(c for c in ns if c.isdigit())}"
+
+
+def _dead_pid():
+    """The pid of a process that has already exited."""
+    return subprocess.run(
+        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _dead_lock_token():
+    """A lock target (scope:pid) naming a process that has already exited."""
+    return f"{_lock_scope()}:{_dead_pid()}"
+
+
 def _touch(path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
@@ -70,12 +100,14 @@ def _touch(path):
 def fake_checkout(tmp_path, monkeypatch):
     """A working dir whose assess-rfe cache holds a pre-existing checkout.
 
-    The cache directory is present and is not a git checkout, so the bootstrap
-    warns and copies it as found, which never touches the network.
+    The cache directory is present, complete (its marker exists) and is not a git
+    checkout, so the bootstrap warns and copies it as found, which never touches the
+    network.
     """
     cache = tmp_path.parent / (tmp_path.name + "-cache")
     ctx = _source_dir(cache, DEFAULT_ASSESS_REPO)
     os.makedirs(ctx)
+    _mark_complete(ctx)
     monkeypatch.setenv("RFEC_CONTEXT_CACHE", str(cache))
     orig = os.getcwd()
     os.chdir(tmp_path)
@@ -335,39 +367,173 @@ class TestTypeValidation:
         assert not (tmp_path / ".cache").exists()
 
     def test_a_stale_cache_lock_is_reclaimed(self, fake_checkout):
-        """A lock left by a killed run (dead pid) must not block every later run."""
+        """The lock is a symlink naming its holder (host:pid); a killed run's lock must
+        not block every later run."""
         _add_rfe_assets(fake_checkout)
-        lock = fake_checkout.parent / (".lock." + fake_checkout.name)
-        os.makedirs(lock)
-        dead_pid = subprocess.run(
-            ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
-        ).stdout.strip()
-        (lock / "pid").write_text(dead_pid + "\n")
+        lock = Path(f"{fake_checkout}.lock")
+        os.symlink(_dead_lock_token(), lock)
 
         _, stderr, rc = _run()
 
         assert rc == 0, stderr
         assert "removing stale dependency cache lock" in stderr
-        assert not lock.exists()
+        assert not os.path.lexists(lock)
 
     def test_a_stale_reclaim_mutex_is_reclaimed(self, fake_checkout):
         """A reclaimer killed mid-window leaves `.reclaim`; it must not wedge the cache."""
         _add_rfe_assets(fake_checkout)
-        dead_pid = subprocess.run(
-            ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
-        ).stdout.strip()
-        lock = fake_checkout.parent / (".lock." + fake_checkout.name)
-        os.makedirs(lock)
-        (lock / "pid").write_text(dead_pid + "\n")
-        reclaim = fake_checkout.parent / (".lock." + fake_checkout.name + ".reclaim")
-        os.makedirs(reclaim)
-        (reclaim / "pid").write_text(dead_pid + "\n")
+        lock = Path(f"{fake_checkout}.lock")
+        reclaim = Path(f"{fake_checkout}.lock.reclaim")
+        os.symlink(_dead_lock_token(), lock)
+        os.symlink(_dead_lock_token(), reclaim)
 
         _, stderr, rc = _run()
 
         assert rc == 0, stderr
         assert "removing stale dependency cache reclaim lock" in stderr
-        assert not lock.exists() and not reclaim.exists()
+        assert not os.path.lexists(lock) and not os.path.lexists(reclaim)
+
+    def test_a_live_holders_lock_is_never_taken(self, fake_checkout):
+        """A lock naming a live process is contention, never staleness: the run waits and
+        times out rather than taking it over."""
+        _add_rfe_assets(fake_checkout)
+        token = f"{_lock_scope()}:{os.getpid()}"
+        lock = Path(f"{fake_checkout}.lock")
+        os.symlink(token, lock)
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")
+        }
+        env["RFEC_CONTEXT_LOCK_TIMEOUT"] = "2"
+
+        result = subprocess.run(["bash", SCRIPT], capture_output=True, text=True, env=env)
+
+        assert result.returncode == 1
+        assert "timed out waiting for the dependency cache lock" in result.stderr
+        assert os.readlink(lock) == token
+
+    def _run_with_lock_timeout(self, seconds):
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")
+        }
+        env["RFEC_CONTEXT_LOCK_TIMEOUT"] = str(seconds)
+        return subprocess.run(["bash", SCRIPT], capture_output=True, text=True, env=env)
+
+    def test_a_lock_from_another_pid_namespace_is_never_reclaimed(self, fake_checkout):
+        """Containers can share a hostname without seeing each other's pids: a holder in
+        another PID namespace (here a dead pid in a foreign scope) is treated as alive, so the
+        run waits and times out instead of taking a lock it cannot check."""
+        _add_rfe_assets(fake_checkout)
+        token = f"{_lock_scope().split('-pidns')[0]}-pidns999999999:{_dead_pid()}"
+        lock = Path(f"{fake_checkout}.lock")
+        os.symlink(token, lock)
+
+        result = self._run_with_lock_timeout(2)
+
+        assert result.returncode == 1
+        assert "timed out waiting for the dependency cache lock" in result.stderr
+        assert os.readlink(lock) == token
+
+    def test_a_lock_symlink_to_a_directory_is_never_acquired(self, fake_checkout, tmp_path):
+        """Without `ln -n`, `ln -s` would follow a lock symlink that resolves to a directory,
+        create the link inside it and report success while another run holds the lock."""
+        _add_rfe_assets(fake_checkout)
+        elsewhere = tmp_path.parent / (tmp_path.name + "-elsewhere")
+        elsewhere.mkdir()
+        lock = Path(f"{fake_checkout}.lock")
+        os.symlink(str(elsewhere), lock)
+
+        result = self._run_with_lock_timeout(2)
+
+        assert result.returncode == 1
+        assert "timed out waiting for the dependency cache lock" in result.stderr
+        assert list(elsewhere.iterdir()) == []
+
+    def test_a_stage_named_for_a_dead_run_in_this_scope_is_removed(self, fake_checkout):
+        _add_rfe_assets(fake_checkout)
+        stale = Path.cwd() / ".context" / f"assess-rfe.stage.{_dead_lock_token()}"
+        foreign = Path.cwd() / ".context" / f"assess-rfe.stage.otherhost-pidns1:{_dead_pid()}"
+        _touch(str(stale / "leftover.md"))
+        _touch(str(foreign / "leftover.md"))
+
+        _, stderr, rc = _run()
+
+        assert rc == 0, stderr
+        assert not stale.exists()
+        assert foreign.exists(), "a stage from a scope this run cannot check is left alone"
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only directory")
+    def test_an_unwritable_cache_fails_at_once_instead_of_spinning(self, fake_checkout):
+        """A lock that cannot be created at all (read-only or another user's cache) is an
+        error, reported at once, not contention."""
+        _add_rfe_assets(fake_checkout)
+        os.chmod(fake_checkout.parent, 0o500)
+        try:
+            _, stderr, rc = _run()
+        finally:
+            os.chmod(fake_checkout.parent, 0o700)
+
+        assert rc == 1
+        assert "cannot create the dependency cache lock" in stderr
+        assert "timed out" not in stderr
+
+    def test_an_incomplete_cache_entry_is_cloned_again(self, fake_checkout):
+        """An entry without its completion marker is an interrupted clone or refresh: it is
+        removed and cloned again instead of being vendored as found."""
+        _add_rfe_assets(fake_checkout)
+        os.remove(f"{fake_checkout}.ok")
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")
+        }
+        env["ASSESS_RFE_REPO"] = "file:///nonexistent/assess-rfe"
+        source = _source_dir(fake_checkout.parent, env["ASSESS_RFE_REPO"])
+        os.rename(fake_checkout, source)
+
+        result = subprocess.run(["bash", SCRIPT], capture_output=True, text=True, env=env)
+
+        assert "incomplete assess-rfe cache entry" in result.stderr
+        assert "cloning assess-rfe from file:///nonexistent/assess-rfe" in result.stdout
+        assert not source.exists()
+
+    def test_a_stale_stage_from_a_killed_run_is_removed(self, fake_checkout):
+        """A staging tree whose run is gone is not left in the uploaded checkout."""
+        _add_rfe_assets(fake_checkout)
+        stale = Path.cwd() / ".context" / f"assess-rfe.stage.{_dead_pid()}"
+        _touch(str(stale / "leftover.md"))
+
+        _, stderr, rc = _run()
+
+        assert rc == 0, stderr
+        assert not stale.exists()
+
+    def test_an_existing_cache_directory_keeps_its_mode(self, fake_checkout):
+        """An override naming an existing directory is not chmod-ed: it may be shared."""
+        _add_rfe_assets(fake_checkout)
+        os.chmod(fake_checkout.parent, 0o755)
+
+        _, stderr, rc = _run()
+
+        assert rc == 0, stderr
+        assert stat.S_IMODE(os.stat(fake_checkout.parent).st_mode) == 0o755
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can delete a read-only directory")
+    def test_a_refresh_that_cannot_remove_the_cache_fails_loudly(self, fake_checkout):
+        """RFEC_CONTEXT_REFRESH=1 must not vendor a half-deleted tree when the entry cannot
+        be removed (another user's files): it fails, naming the path."""
+        _add_rfe_assets(fake_checkout)
+        locked = fake_checkout / "locked"
+        _touch(str(locked / "file"))
+        os.chmod(locked, 0o500)
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")
+        }
+        env["RFEC_CONTEXT_REFRESH"] = "1"
+        try:
+            result = subprocess.run(["bash", SCRIPT], capture_output=True, text=True, env=env)
+        finally:
+            os.chmod(locked, 0o700)
+
+        assert result.returncode == 1
+        assert f"could not remove the cached checkout {fake_checkout}" in result.stderr
 
     def test_concurrent_runs_serialize_on_the_cache_lock(self, fake_checkout):
         """Two runs on one host share the cache; the lock keeps them from stepping on the
@@ -950,7 +1116,7 @@ class TestRubricPin:
         base = Path(workdir).parent / "cache"
         if url is not None:
             return _source_dir(base, url)
-        matches = sorted(base.glob("assess-rfe*"))
+        matches = sorted(p for p in base.glob("assess-rfe*") if p.is_dir() and not p.is_symlink())
         assert len(matches) == 1, matches
         return matches[0]
 
@@ -1026,6 +1192,7 @@ class TestRubricPin:
         source = self._source(workdir, url)
         os.makedirs(source.parent, exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, str(source)], check=True)
+        _mark_complete(source)
         assert self._git(self._source(workdir), "rev-parse", "HEAD") == second
         result = self._run(self._env(drop_in_root, url, first))
         assert result.returncode == 0, result.stderr
@@ -1204,6 +1371,7 @@ class TestRubricPin:
         source = str(self._source(Path.cwd(), url))
         os.makedirs(os.path.dirname(source), exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, source], check=True)
+        _mark_complete(source)
         subprocess.run(["git", "-C", source, "checkout", "-q", "--detach", sha], check=True)
         # Offline from here on: every fetch fails.
         subprocess.run(
@@ -1342,6 +1510,7 @@ class TestRubricPin:
         source = str(self._source(workdir, url))
         os.makedirs(os.path.dirname(source), exist_ok=True)
         subprocess.run(["git", "clone", "-q", url, source], check=True)
+        _mark_complete(source)
         subprocess.run(["git", "-C", source, "checkout", "-q", "--detach", first], check=True)
         result = self._run(self._env(drop_in_root, url, second, ASSESS_RFE_REF=tag))
         assert result.returncode == 0, result.stderr
@@ -1381,6 +1550,7 @@ class TestRubricPin:
             check=True,
         )
         assert (source / ".git").is_file()
+        _mark_complete(source)
         try:
             result = self._run(self._env(drop_in_root, url, first))
             assert result.returncode == 0, result.stderr

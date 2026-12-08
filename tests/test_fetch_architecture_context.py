@@ -24,14 +24,38 @@ def _write(path, content):
         f.write(content)
 
 
+def _lock_scope():
+    """The lock scope the scripts derive: the hostname and, on Linux, the PID namespace."""
+    scope = subprocess.run(["uname", "-n"], capture_output=True, text=True).stdout.strip()
+    scope = scope or "localhost"
+    try:
+        ns = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return scope
+    return f"{scope}-pidns{''.join(c for c in ns if c.isdigit())}"
+
+
+def _dead_pid():
+    """The pid of a process that has already exited."""
+    return subprocess.run(
+        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _mark_complete(root):
+    """Write the completion marker a successful clone leaves beside the cache entry."""
+    _write(str(root / "architecture-context.ok"), "")
+
+
 @pytest.fixture
 def cache(tmp_path):
-    """A cached architecture-context tree with two versions and one overlay."""
+    """A complete cached architecture-context tree with two versions and one overlay."""
     root = tmp_path / "cache"
     source = root / "architecture-context"
     _write(str(source / "architecture" / LATEST / "PLATFORM.md"), "# platform\n")
     _write(str(source / "architecture" / "rhoai-3.3" / "PLATFORM.md"), "# old\n")
     _write(str(source / "overlays" / "active.yaml"), "status: active\n")
+    _mark_complete(root)
     return root
 
 
@@ -88,6 +112,20 @@ def git_shim(tmp_path, curl_shim):
     return curl_shim, log
 
 
+@pytest.fixture
+def offline_git(curl_shim):
+    """A git whose clone fails, as offline; everything else delegates to the real git."""
+    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout
+    git = curl_shim / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "clone" ]; then echo "fatal: unable to access remote" >&2; exit 128; fi\n'
+        f'exec "{real.strip()}" "$@"\n'
+    )
+    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    return curl_shim
+
+
 def test_copies_sparse_paths_without_git_metadata(wd, cache, curl_shim):
     result = _run(wd, cache, curl_shim)
     assert result.returncode == 0, result.stderr
@@ -114,13 +152,16 @@ def test_replaces_a_stale_vendored_copy(wd, cache, curl_shim):
     assert (stale / "architecture" / LATEST / "PLATFORM.md").is_file()
 
 
-def test_a_source_without_the_detected_version_fails(wd, tmp_path, curl_shim):
+def test_a_source_without_the_detected_version_fails(wd, tmp_path, offline_git):
+    """The entry cannot provide the version and the re-clone fails: no context to keep."""
     cache = tmp_path / "cache"
     _write(str(cache / "architecture-context" / "architecture" / "rhoai-3.3" / "P.md"), "x\n")
+    _mark_complete(cache)
 
-    result = _run(wd, cache, curl_shim)
+    result = _run(wd, cache, offline_git)
 
     assert result.returncode == 1
+    assert "lacks architecture/rhoai-3.4; cloning it again" in result.stderr
     assert f"ERROR: Architecture {LATEST} not found" in result.stderr
     assert (
         not (wd / ".context" / "architecture-context").exists()
@@ -128,14 +169,15 @@ def test_a_source_without_the_detected_version_fails(wd, tmp_path, curl_shim):
     )
 
 
-def test_no_source_keeps_an_existing_vendored_tree(wd, tmp_path, curl_shim):
+def test_no_source_keeps_an_existing_vendored_tree(wd, tmp_path, offline_git):
     """Offline with a cache that lacks the version: the tree already vendored is kept."""
     ctx = wd / ".context" / "architecture-context"
     _write(str(ctx / "architecture" / LATEST / "PLATFORM.md"), "# kept\n")
     cache = tmp_path / "stale-cache"
     _write(str(cache / "architecture-context" / "architecture" / "rhoai-3.3" / "P.md"), "x\n")
+    _mark_complete(cache)
 
-    result = _run(wd, cache, curl_shim)
+    result = _run(wd, cache, offline_git)
 
     assert result.returncode == 0, result.stderr
     assert "keeping the existing .context/architecture-context as is" in result.stderr
@@ -230,3 +272,96 @@ def test_a_symlinked_context_directory_is_refused(wd, cache, curl_shim):
 
     assert result.returncode == 1
     assert ".context is a symlink" in result.stderr
+
+
+def test_an_incomplete_cache_entry_is_cloned_again(wd, tmp_path, git_shim):
+    """An entry without its completion marker (an interrupted clone or refresh) is not
+    vendored as found: it is removed and cloned again."""
+    fakebin, log = git_shim
+    cache = tmp_path / "cache"
+    _write(str(cache / "architecture-context" / "architecture" / LATEST / "half.md"), "x\n")
+
+    result = _run(wd, cache, fakebin)
+
+    assert result.returncode == 0, result.stderr
+    assert "incomplete architecture-context cache entry" in result.stderr
+    assert any(call.startswith("clone ") for call in log.read_text().splitlines())
+    assert (cache / "architecture-context.ok").exists()
+    ctx = wd / ".context" / "architecture-context"
+    assert (ctx / "architecture" / LATEST / "PLATFORM.md").is_file()
+    assert not (ctx / "architecture" / LATEST / "half.md").exists()
+
+
+def test_a_failed_export_keeps_the_previous_tree(wd, cache, curl_shim):
+    """The export goes to a staging sibling: when it fails, the vendored tree survives."""
+    ctx = wd / ".context" / "architecture-context"
+    _write(str(ctx / "architecture" / LATEST / "PLATFORM.md"), "# previous\n")
+    tar = curl_shim / "tar"
+    tar.write_text("#!/bin/sh\necho 'tar: write error' >&2\nexit 1\n")
+    tar.chmod(tar.stat().st_mode | stat.S_IEXEC)
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 1
+    assert "could not materialize the architecture context" in result.stderr
+    assert (ctx / "architecture" / LATEST / "PLATFORM.md").read_text() == "# previous\n"
+    assert list((wd / ".context").glob("architecture-context.stage.*")) == []
+
+
+def test_a_stale_stage_from_a_killed_run_is_removed(wd, cache, curl_shim):
+    stale = wd / ".context" / f"architecture-context.stage.{_lock_scope()}:{_dead_pid()}"
+    _write(str(stale / "leftover.md"), "x\n")
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 0, result.stderr
+    assert not stale.exists()
+
+
+def test_a_stale_lock_from_a_killed_run_is_reclaimed(wd, cache, curl_shim):
+    """The lock is a symlink naming its holder; a dead holder's lock is reclaimed."""
+    lock = cache / "architecture-context.lock"
+    os.symlink(f"{_lock_scope()}:{_dead_pid()}", lock)
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 0, result.stderr
+    assert "removing stale dependency cache lock" in result.stderr
+    assert not os.path.lexists(lock)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only directory")
+def test_an_unwritable_cache_fails_at_once_instead_of_spinning(wd, cache, curl_shim):
+    """A lock that cannot be created at all is an error, not contention."""
+    os.chmod(cache, 0o500)
+    try:
+        result = _run(wd, cache, curl_shim, RFEC_CONTEXT_LOCK_TIMEOUT="30")
+    finally:
+        os.chmod(cache, 0o700)
+
+    assert result.returncode == 1
+    assert "cannot create the dependency cache lock" in result.stderr
+    assert "timed out" not in result.stderr
+
+
+def test_an_existing_cache_directory_keeps_its_mode(wd, cache, curl_shim):
+    """An override naming an existing directory is not chmod-ed: it may be shared."""
+    os.chmod(cache, 0o755)
+
+    result = _run(wd, cache, curl_shim)
+
+    assert result.returncode == 0, result.stderr
+    assert stat.S_IMODE(os.stat(cache).st_mode) == 0o755
+
+
+def test_a_lock_symlink_to_a_directory_is_never_acquired(wd, cache, curl_shim, tmp_path):
+    """`ln -sn` never follows an existing lock symlink into a directory."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(str(elsewhere), cache / "architecture-context.lock")
+
+    result = _run(wd, cache, curl_shim, RFEC_CONTEXT_LOCK_TIMEOUT="2")
+
+    assert result.returncode == 1
+    assert "timed out waiting for the dependency cache lock" in result.stderr
+    assert list(elsewhere.iterdir()) == []

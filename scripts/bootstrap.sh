@@ -283,7 +283,7 @@ elif [ -n "${HOME:-}" ]; then
   CACHE_ROOT="$HOME/.cache/rfe-creator"
 else
   echo "ERROR: cannot locate a user cache directory (HOME and XDG_CACHE_HOME are unset)" >&2
-  echo "       Set RFEC_CONTEXT_CACHE to a path outside the working directory." >&2
+  echo "       Set RFEC_CONTEXT_CACHE to a writable directory outside the repository." >&2
   exit 2
 fi
 WORK_DIR="$(pwd -P)"
@@ -303,8 +303,12 @@ while [ ! -d "$probe" ]; do
 done
 if ! mkdir -p "$CACHE_ROOT"; then
   echo "ERROR: cannot create the dependency cache at $CACHE_ROOT" >&2
+  echo "       Set RFEC_CONTEXT_CACHE to a writable directory outside the repository." >&2
   exit 2
 fi
+# Restrict only a directory this run created: an override may name an existing shared
+# directory (a CI temp dir, a team cache) whose mode is not ours to change.
+[ "${#MISSING_DIRS[@]}" -eq 0 ] || chmod 700 "$CACHE_ROOT" 2>/dev/null || true
 CACHE_REAL="$(cd "$CACHE_ROOT" && pwd -P)"
 # The cache must stay outside the upload target: the fullsend target when the host sets
 # one, and the enclosing repository. A local run in a plain directory has no upload, so
@@ -330,60 +334,103 @@ done
 SOURCE_DIR=""
 
 # Serialize the shared cache: concurrent runs on this host otherwise race on the clone,
-# the pin and the materialization. mkdir is atomic and portable where flock is not. The
-# holder's pid makes a lock left by a killed run reclaimable; reclamation runs under a
-# second mutex and re-reads the holder there, so two waiters cannot delete a replacement
-# lock (the new owner's pid is live by the time the mutex is held).
+# the pin and the materialization. The lock is a symlink whose target names its holder
+# (host:pid): `ln -s` creates the lock and records the holder in one atomic step, so a held
+# lock never looks ownerless. A lock whose holder is gone (a killed run) is reclaimed under
+# a second symlink mutex that re-reads the holder before removing it, so two waiters cannot
+# both reclaim one stale lock and then remove each other's replacement.
+# The holder's scope is its host and, on Linux, its PID namespace: two containers can share
+# a hostname without seeing each other's pids, and a pid is only checkable in its own scope.
+LOCK_SCOPE="$(uname -n 2>/dev/null)" || LOCK_SCOPE=""
+LOCK_SCOPE="${LOCK_SCOPE:-localhost}"
+if PID_NS="$(readlink /proc/self/ns/pid 2>/dev/null)" && [ -n "$PID_NS" ]; then
+  LOCK_SCOPE="$LOCK_SCOPE-pidns${PID_NS//[^0-9]/}"
+fi
+LOCK_TOKEN="$LOCK_SCOPE:$$"
+holder_alive() {
+  local token="$1" host pid
+  [ -n "$token" ] || return 1
+  host="${token%:*}"
+  pid="${token##*:}"
+  # A pid from another host, container or PID namespace cannot be checked here: treat it
+  # as alive (the worst case is a wait that times out, never a stolen lock).
+  [ "$host" = "$LOCK_SCOPE" ] || return 0
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  # kill -0 fails with EPERM for another user's live process; ps sees it either way.
+  kill -0 "$pid" 2>/dev/null || ps -p "$pid" >/dev/null 2>&1
+}
 acquire_cache_lock() {
-  local waited=0 holder="" reclaimer=""
-  chmod 700 "$CACHE_ROOT" 2>/dev/null || true
-  while ! mkdir "$CACHE_LOCK" 2>/dev/null; do
-    waited=$((waited + 1))
-    if [ "$waited" -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
-      echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK" >&2
+  local start=$SECONDS holder reclaimer err
+  if [ -d "$CACHE_LOCK" ] && [ ! -L "$CACHE_LOCK" ]; then
+    # `ln -s` onto a real directory would create the link inside it and "succeed".
+    echo "ERROR: $CACHE_LOCK is a directory, not a cache lock; remove it and retry" >&2
+    exit 1
+  fi
+  # -n: an existing lock symlink is never followed, even when it resolves to a directory
+  # (`ln -s` would otherwise create the link inside that directory and "succeed").
+  while ! err="$(ln -sn "$LOCK_TOKEN" "$CACHE_LOCK" 2>&1)"; do
+    if [ ! -L "$CACHE_LOCK" ]; then
+      # Not contention: the lock could not be created at all (read-only or foreign cache).
+      echo "ERROR: cannot create the dependency cache lock $CACHE_LOCK: $err" >&2
       exit 1
     fi
-    if mkdir "$CACHE_LOCK.reclaim" 2>/dev/null; then
-      # Record the reclaim holder's pid, so a reclaimer killed mid-window is reclaimed.
-      printf '%s\n' "$$" > "$CACHE_LOCK.reclaim/pid" 2>/dev/null || true
-      holder=""
-      [ -s "$CACHE_LOCK/pid" ] && holder="$(cat "$CACHE_LOCK/pid" 2>/dev/null)"
-      if { [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; } \
-        || { [ -z "$holder" ] && [ "$waited" -ge 5 ]; }; then
-        echo "WARN: removing stale dependency cache lock $CACHE_LOCK (pid ${holder:-none})" >&2
-        rm -rf -- "$CACHE_LOCK"
-        rm -rf -- "$CACHE_LOCK.reclaim"
+    if [ $((SECONDS - start)) -ge "${RFEC_CONTEXT_LOCK_TIMEOUT:-600}" ]; then
+      echo "ERROR: timed out waiting for the dependency cache lock $CACHE_LOCK (held by $(readlink "$CACHE_LOCK" 2>/dev/null))" >&2
+      exit 1
+    fi
+    holder="$(readlink "$CACHE_LOCK" 2>/dev/null)"
+    if ! holder_alive "$holder"; then
+      if ln -sn "$LOCK_TOKEN" "$CACHE_LOCK.reclaim" 2>/dev/null; then
+        holder="$(readlink "$CACHE_LOCK" 2>/dev/null)"
+        if [ -n "$holder" ] && ! holder_alive "$holder"; then
+          echo "WARN: removing stale dependency cache lock $CACHE_LOCK (holder $holder)" >&2
+          rm -f -- "$CACHE_LOCK"
+        fi
+        rm -f -- "$CACHE_LOCK.reclaim"
         continue
       fi
-      rm -rf -- "$CACHE_LOCK.reclaim"
-    else
-      # Another reclaimer holds (or died holding) the reclaim mutex.
-      reclaimer=""
-      [ -s "$CACHE_LOCK.reclaim/pid" ] \
-        && reclaimer="$(cat "$CACHE_LOCK.reclaim/pid" 2>/dev/null)"
-      if { [ -n "$reclaimer" ] && ! kill -0 "$reclaimer" 2>/dev/null; } \
-        || { [ -z "$reclaimer" ] && [ "$waited" -ge 5 ]; }; then
-        echo "WARN: removing stale dependency cache reclaim lock (pid ${reclaimer:-none})" >&2
-        rm -rf -- "$CACHE_LOCK.reclaim"
+      reclaimer="$(readlink "$CACHE_LOCK.reclaim" 2>/dev/null)"
+      if [ -n "$reclaimer" ] && ! holder_alive "$reclaimer"; then
+        echo "WARN: removing stale dependency cache reclaim lock (holder $reclaimer)" >&2
+        rm -f -- "$CACHE_LOCK.reclaim"
         continue
       fi
     fi
     sleep 1
   done
-  if ! printf '%s\n' "$$" > "$CACHE_LOCK/pid" 2>/dev/null; then
-    rm -rf -- "$CACHE_LOCK"
-    echo "ERROR: could not record the dependency cache lock pid in $CACHE_LOCK" >&2
-    exit 1
-  fi
   CACHE_LOCK_HELD=1
 }
 release_cache_lock() {
-  # Delete only our own lock: a reclaimer may have replaced it while we held it.
+  # Remove only our own lock.
   if [ "${CACHE_LOCK_HELD:-0}" = 1 ] \
-    && [ "$(cat "$CACHE_LOCK/pid" 2>/dev/null)" = "$$" ]; then
-    rm -rf -- "$CACHE_LOCK"
+    && [ "$(readlink "$CACHE_LOCK" 2>/dev/null)" = "$LOCK_TOKEN" ]; then
+    rm -f -- "$CACHE_LOCK"
   fi
   return 0
+}
+
+# Remove staging trees left by runs that were killed mid-export, so they are not uploaded
+# with the checkout. A stage is named after its run's lock token (scope:pid); a live run's
+# stage, or one from a scope this run cannot check, is left alone. A bare-pid name is a stage
+# from an earlier version of this script, in this scope.
+remove_stale_stages() {
+  local stage id
+  for stage in "$1".stage.*; do
+    [ -e "$stage" ] || continue
+    id="${stage##*.stage.}"
+    case "$id" in *:*) ;; *) id="$LOCK_SCOPE:$id" ;; esac
+    holder_alive "$id" && continue
+    rm -rf -- "$stage"
+  done
+}
+
+# Fail, naming the owner, when a cache entry cannot be removed (another user's files).
+remove_cache_entry() {
+  if ! rm -rf -- "$1" 2>/dev/null || [ -e "$1" ]; then
+    echo "ERROR: could not remove the cached checkout $1 (owner: $(find "$1" -maxdepth 0 -printf '%u' 2>/dev/null || stat -f '%Su' "$1" 2>/dev/null))" >&2
+    echo "       Remove it as its owner, or set RFEC_CONTEXT_CACHE to a directory you own." >&2
+    exit 1
+  fi
 }
 
 # A checkout is what git accepts AND whose top level is SOURCE_DIR itself. Without the
@@ -528,18 +575,31 @@ else
   SOURCE_DIR="$CACHE_ROOT/assess-rfe"
 fi
 
-CACHE_LOCK="$CACHE_ROOT/.lock.assess-rfe${SOURCE_KEY:+-$SOURCE_KEY}"
+CACHE_LOCK="$SOURCE_DIR.lock"
 CACHE_LOCK_HELD=0
 acquire_cache_lock
 trap release_cache_lock EXIT
-if [ -n "${RFEC_CONTEXT_REFRESH:-}" ] && [ -d "$SOURCE_DIR" ]; then
+
+# A cache entry is trusted only once its completion marker ($SOURCE_DIR.ok) exists: the
+# marker is written after a clone succeeds and removed before an entry is deleted, so an
+# entry without it is an interrupted clone or refresh. Such an entry is removed and cloned
+# again instead of being vendored as found. An entry this account cannot delete (another
+# user's) is left to the checks below, which use it as found and say why.
+CACHE_OK="$SOURCE_DIR.ok"
+if [ -n "${RFEC_CONTEXT_REFRESH:-}" ] && [ -e "$SOURCE_DIR" ]; then
   echo "refreshing assess-rfe cache at $SOURCE_DIR"
-  rm -rf -- "$SOURCE_DIR"
+  rm -f -- "$CACHE_OK"
+  remove_cache_entry "$SOURCE_DIR"
+elif [ -e "$SOURCE_DIR" ] && [ ! -e "$CACHE_OK" ] && [ -O "$SOURCE_DIR" ]; then
+  echo "WARN: incomplete assess-rfe cache entry at $SOURCE_DIR (interrupted clone or refresh); cloning again" >&2
+  remove_cache_entry "$SOURCE_DIR"
 fi
 
-if [ ! -d "$SOURCE_DIR" ]; then
+if [ ! -e "$SOURCE_DIR" ]; then
   echo "cloning assess-rfe from $ASSESS_REPO ($REPO_SOURCE)"
-  git clone "$ASSESS_REPO" "$SOURCE_DIR" 2>&1
+  if git clone "$ASSESS_REPO" "$SOURCE_DIR" 2>&1; then
+    : > "$CACHE_OK"
+  fi
 fi
 
 # A git checkout is whatever `rev-parse --show-toplevel` accepts AND owns: a clone
@@ -637,7 +697,8 @@ rm -f -- "$WORK_DIR/$CONTEXT_DIR.commit"
 if [ -d "$SOURCE_DIR" ] && [ -n "$(ls -A "$SOURCE_DIR" 2>/dev/null)" ]; then
   # Export into a staging sibling and swap it in only after the pipeline succeeds: a
   # failed export must not leave the workspace without the tree it already had.
-  STAGE="$WORK_DIR/$CONTEXT_DIR.stage.$$"
+  remove_stale_stages "$WORK_DIR/$CONTEXT_DIR"
+  STAGE="$WORK_DIR/$CONTEXT_DIR.stage.$LOCK_TOKEN"
   if ! rm -rf -- "$STAGE" || ! mkdir -p -- "$STAGE"; then
     echo "ERROR: could not prepare a staging directory for the vendored tree" >&2
     exit 1
