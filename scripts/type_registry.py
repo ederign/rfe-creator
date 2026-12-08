@@ -1823,7 +1823,8 @@ def resolve(
        directory name against every type's ``dirs`` is ``artifact dir`` AND its stem joins ``ids``
        (so a stem owned by another type is a conflict, not a silent directory win).
        Every id goes through ``candidates()``; a non-provisional match is ``id grammar``.
-       Every ``parent`` key — and, while a family scoped the run, every batch entry's
+       Every ``parent`` key — and, while a family scoped the run (or, softly, while a
+       multi-member workspace default family is all that scopes it), every batch entry's
        ``parent_key`` — is ``parent key``: the parent-bearing types (``batch.extra_fields``
        lists ``parent_key``, the batch validator's own gate; ``rfe`` is not one) whose
        ``parent_key_pattern_effective`` admits it, the alignment ``condition.prefix`` breaking
@@ -2129,12 +2130,24 @@ def resolve(
     bearing = [
         n for n in registered if "parent_key" in (descs[n].get("batch.extra_fields", None) or [])
     ]
-    parent_inputs = [(f"--parent {k}", k) for k in (parent or ())]
+    # A workspace default naming a multi-member family (AISDLC-947) reads the batch entries'
+    # parent_key as `--type <family>` does — they pick the member — but softly: it is the lowest
+    # rung, so a key no member admits is no signal (never an error), and an explicit type,
+    # family or project key above it leaves the entries alone.
+    default_members = None
+    if family is None and chosen is None and default_scope is not None:
+        if default_scope[1] is not None:
+            default_members = default_scope[2]
+    parent_inputs = [(f"--parent {k}", k, False) for k in (parent or ())]
     if family is not None:
-        parent_inputs += [(f"{batch} item {i} parent_key {k}", k) for i, k in batch_parents]
-    for label, parent_key in parent_inputs:
+        parent_inputs += [(f"{batch} item {i} parent_key {k}", k, False) for i, k in batch_parents]
+    elif default_members is not None:
+        parent_inputs += [(f"{batch} item {i} parent_key {k}", k, True) for i, k in batch_parents]
+    for label, parent_key, soft in parent_inputs:
         claim = []
         for name in bearing:
+            if soft and name not in default_members:
+                continue
             pattern = descs[name].parent_key_pattern_effective(env, workspace)
             if pattern and re.fullmatch(pattern, parent_key):
                 claim.append(name)
@@ -2148,7 +2161,7 @@ def resolve(
             ]
             claim = prefixed or claim
         if not claim:
-            if any(n not in bearing for n in scope):
+            if soft or any(n not in bearing for n in scope):
                 # a non-bearing type (rfe) is still possible: no signal, the resolved type's
                 # task schema judges the value at write time as before
                 continue

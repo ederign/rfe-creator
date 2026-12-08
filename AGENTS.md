@@ -151,7 +151,7 @@ Each work item type (RFE, Initiative) is described by a data-only descriptor at 
 python3 scripts/type_registry.py list              # Registered type names
 python3 scripts/type_registry.py show rfe          # Full descriptor
 python3 scripts/type_registry.py get rfe conventions.labels.rubric_pass
-python3 scripts/type_registry.py launch-vars rfe review   # The KEY=value block a generic skill / the dispatcher renders a stage's launches from
+python3 scripts/type_registry.py launch-vars rfe review --workspace-root . [--headless]   # The KEY=value block a generic skill / the dispatcher renders a stage's launches from
 python3 scripts/type_registry.py resolve --type initiative --project RHAISTRAT   # The member of a type family by its Jira project (exact); --parent / --jql are the other member signals, exit 3 when nothing decides
 python3 scripts/type_registry.py classification       # Every create-stage type's classification block, the digest /rfe-create reads an interactive idea against (design §6 stage 1)
 python3 scripts/type_registry.py classification --others rfe   # The blocks of every create-stage type outside rfe's family, the review agent's context for a misfiled item (stage 2; not gated by headless; a family's siblings are never "other types")

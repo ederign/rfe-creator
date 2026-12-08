@@ -254,6 +254,48 @@ class TestResolveWorkspaceDefault:
         res = resolve(reg, default_type=FAMILY, project="RHAISTRAT")
         assert (res.type_name, res.rung) == (MEMBER, "--project")
 
+    def test_a_default_family_reads_a_batch_entrys_parent_key_like_type_family(self):
+        """The workspace default family behaves as an explicit ``--type <family>`` does for a
+        batch entry's parent_key: it picks the member (here the fixture member)."""
+        reg = _two_members()
+        member = [n for n in reg.members(FAMILY) if n != MEMBER][0]
+        items = [{"prompt": "x", "parent_key": "HOOLI-1"}]
+        explicit = resolve(
+            reg, explicit_type=FAMILY, batch="b.yaml", batch_items=(None, None, items)
+        )
+        via_default = resolve(
+            reg,
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            batch="b.yaml",
+            batch_items=(None, None, items),
+        )
+        assert explicit.type_name == via_default.type_name == member
+        assert via_default.rung == "parent key"
+
+    def test_a_default_family_ignores_a_parent_key_no_member_admits(self):
+        """Soft, unlike --type <family>: the default is the lowest rung, so a key no member
+        admits is no signal and the run stays the scoped family nothing decided."""
+        res = resolve(
+            _two_members(),
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            batch="b.yaml",
+            batch_items=(None, None, [{"prompt": "x", "parent_key": "NOPE-1"}]),
+        )
+        assert res.ambiguous and res.family == FAMILY
+
+    def test_an_explicit_type_leaves_batch_parent_keys_to_the_default_alone(self):
+        res = resolve(
+            _two_members(),
+            explicit_type="rfe",
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            batch="b.yaml",
+            batch_items=(None, None, [{"prompt": "x", "parent_key": "HOOLI-1"}]),
+        )
+        assert (res.type_name, res.rung) == ("rfe", "--type")
+
 
 # ── the resolve CLI ─────────────────────────────────────────────────────────────
 
@@ -471,4 +513,16 @@ def test_every_step_zero_passes_the_workspace_root(stage):
         "[--headless]"
     ]
     assert "`BINDING_ENV=` line is not empty" in body
+    assert "run every command exactly as written" in body
+
+
+@pytest.mark.parametrize("prompt", ("fetch-agent", "review-agent", "revise-agent"))
+def test_every_delegated_agent_prompt_applies_the_binding_prefix(prompt):
+    """The launch block is only prompt text for a delegated agent, so each prompt that runs
+    ``python3 scripts/`` commands tells its agent to prefix them with ``BINDING_ENV``."""
+    prompts = REPO_ROOT / ".claude" / "skills" / "rfe-review" / "prompts"
+    body = (prompts / f"{prompt}.md").read_text()
+    assert "python3 scripts/" in body
+    assert "`BINDING_ENV=` line is not empty" in body
+    assert "before every `python3 scripts/` command" in body
     assert "run every command exactly as written" in body
