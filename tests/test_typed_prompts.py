@@ -207,6 +207,31 @@ _OVERLAY_DISCOVERY = (
 for _t, _dir in (("rfe", "rfe"), (MEMBER, "initiative")):
     _allow(_t, f"{LEGACY}/{_dir}/dimensions/feasibility.md", *_OVERLAY_DISCOVERY)
 
+# 2026-12 (cap-evolve rfe-creator run v4, champion cand_0004): rules rewritten on purpose.
+# - The one-RFE-per-need rule now reads "each mapping to roughly one strategy feature" and adds
+#   the pre-assigned --id exception.
+# - The reject rule is narrowed to "infeasible, or 3+ criteria at 0/2": zeros from missing author
+#   evidence no longer reject.
+# - The WHY revise guidance may only carry evidence the original holds; the legacy "add evidence
+#   (metrics, incidents, cost data, competitive gaps)" invited invented facts.
+# - The no-change Revision History line became the author-only no-change entry of revise Step 2.
+_allow("rfe", f"{LEGACY}/rfe/create.md", "each should map to roughly one strategy feature")
+_allow("rfe", f"{LEGACY}/rfe/prompts/review-agent.md", "reject: fundamentally infeasible")
+_NO_CHANGE_LINE = ("if you changed nothing (for example, the only failing criterion",)
+_allow(
+    "rfe",
+    f"{LEGACY}/rfe/prompts/revise-agent.md",
+    "why: strengthen with available evidence",
+    *_NO_CHANGE_LINE,
+)
+_allow(
+    MEMBER,
+    f"{LEGACY}/initiative/prompts/revise-agent.md",
+    "why: add evidence",
+    "if you don't have specifics, flag the section with",
+    *_NO_CHANGE_LINE,
+)
+
 # (type, legacy file) -> substrings of normalised script invocations the collapse rewrote, why.
 ALLOWED_COMMANDS = {}
 

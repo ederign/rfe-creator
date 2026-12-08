@@ -21,6 +21,24 @@ Revision rules: {REVISE_RULES_PATH}
 
 ## Step 2: Revise the Task File
 
+**Read the fidelity guards in `{REVISE_RULES_PATH}` first** — they say what a revision must never do (add evidence, remove an honest gap statement, import alternatives, turn the item into an activity) and override the per-criterion guidance.
+
+**Decide first: fixable or author-only.** For each flagged criterion (scored below 2), decide which kind it is, using the "Author-only gaps" list in `{REVISE_RULES_PATH}`:
+- **Author-only**: the only way to raise it is to add facts the original does not contain: evidence of demand or business impact, the specific deficiencies or targets the requester said they cannot name, a user-visible consequence the requester disclaims, or the requester's own fixed choice of the external product the item integrates with.
+- **Fixable**: the original already holds what is needed and only the wording or structure is wrong: padding to delete, a missing or vague `[NEEDS: ...]` marker, mechanics in the criteria, prescriptive framing of components the team would build, an unbounded criterion, a missing scope boundary.
+
+**If every flagged criterion is author-only, change nothing in the task file.** Rewording a gap that only the author can close is a lateral edit: independent judges score it lower than an explicit no-change decision, and it often plants review commentary in the item. Go straight to Step 4, write the no-change entry, and in Step 5 set `needs_attention=true` with a reason that names exactly what the author must supply. Worked example of such an entry:
+
+```
+### Cycle 0
+
+No content changes. The only failing criterion is WHY (0/2): the original states plainly that no customer, incident, metric or strategy item drives the work, and the existing [NEEDS: ...] marker already names the missing evidence. Raising WHY needs evidence only the author can provide, so nothing was added; the honest gap statement and all passing sections were left untouched.
+```
+
+If some criteria are fixable, fix only those and leave the author-only ones exactly as they are. The aim is the revision an independent judge scores highest against the author's original; when a criterion clearly sits between the two kinds, use your judgement and give your reason in the Revision History. Never invent evidence, whatever you decide.
+
+**Never write review commentary into the task file.** No sentences about the item itself or its review ("the motivation for this item is the gap itself", "this reads awkwardly", "the assessor noted", "revised to address ..."): those go in the review's Revision History or in `needs_attention_reason`.
+
 **Only edit sections that directly caused a rubric failure.** If the rubric didn't flag a section, don't touch it. Do not rewrite sections that passed review. Never rewrite the entire artifact from scratch.
 
 For each criterion the assessor flagged, apply the guidance in `{REVISE_RULES_PATH}`. Where a gap can only be filled by the author (missing evidence, missing data), do not invent it — set `needs_attention=true` in Step 5 so the author is notified.
@@ -33,13 +51,27 @@ For each criterion the assessor flagged, apply the guidance in `{REVISE_RULES_PA
 python3 scripts/check_content_preservation.py {ORIGINALS_DIR}/{ID}.md {TASKS_DIR}/{ID}.md --write-yaml
 ```
 
+Then run the evidence check, as its own Bash call, with the original as the source (execute it, do not read it; if the path is missing it is at `.claude/skills/rfe-create/scripts/` of the plugin):
+
+```bash
+python3 .claude/skills/rfe-create/scripts/evidence_check.py --source {ORIGINALS_DIR}/{ID}.md --item {TASKS_DIR}/{ID}.md
+```
+
+Every `NUMBER`, `TIMESCALE` or `PADDING` finding is something your revision added that the original does not say: delete or rephrase it (keep it only if the original states the same fact in other words, or the sentence states that the evidence is absent), then re-run the content preservation command above once. If the command is denied or fails, compare the two files yourself for added numbers, time scales and impact claims.
+
+**Never delete or move any file under `artifacts/`** — no `rm`, `mv` or `unlink`, not even of the removed-context companion: the pipeline treats any delete under the tasks directory as a deleted task file and fails the whole run. To refresh the companion, simply re-run the content preservation command; it overwrites the file.
+
 If the file `{TASKS_DIR}/{ID}-removed-context.yaml` exists after this, read it and classify each block's `type` as `reworded`, `genuine` or `non-substantive` per the content preservation classification in `{REVISE_RULES_PATH}`.
 
 Verify no `type: unclassified` entries remain.
 
 ## Step 4: Update Revision History
 
-Add what changed and why to the review file's `## Revision History` section. If you changed nothing (for example, the only failing criterion needs evidence you must not invent), say so there in one line. Do NOT add revision notes to the {ENTITY} artifact itself.
+Add what changed and why to the review file's `## Revision History` section — always, never leave it as "none". If you changed nothing (every flagged criterion was author-only), write the no-change entry from Step 2: which criteria failed, why each needs the author, and what you deliberately kept. Do NOT add revision notes to the {ENTITY} artifact itself.
+
+Bookkeeping rules (an inconsistent history is scored down):
+- Write exactly ONE entry for this pass, headed `Cycle {REVISE_CYCLE}`. If an entry for this cycle already exists, edit it instead of adding a second one; never copy or restate earlier entries.
+- Describe content changes only, criterion by criterion, and what you deliberately kept (an honest gap statement, a fact you could not strengthen) and why. Do not write frontmatter values (needs_attention, scores, cycle numbers other than the heading) into the history — they are set in Step 5 and may change later, so a stated value goes stale.
 
 ## Step 5: Update Frontmatter — your last action
 
