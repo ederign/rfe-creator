@@ -170,6 +170,13 @@ class TestRegistryWorkspaceDefaultType:
             with pytest.raises(RegistryError, match="default_type"):
                 _shipped(env=env, workspace_root=tmp_path).workspace_default_type()
 
+    def test_the_notice_names_only_the_keys_the_twin_did_not_supersede(self, tmp_path, capsys):
+        env = {"CI": "true", type_registry.DEFAULT_TYPE_ENV: "rfe"}
+        reg = _shipped(env=env, workspace_root=_write(tmp_path, WORKSPACE_YAML))
+        assert reg.workspace_bindings() == {}
+        err = capsys.readouterr().err
+        assert "bindings: is honoured only" in err and "default_type:" not in err
+
 
 # ── the workspace default rung ──────────────────────────────────────────────────
 
@@ -338,8 +345,43 @@ class TestResolveWorkspaceDefault:
         )
         assert (res.type_name, res.rung) == ("rfe", "--type")
 
+    @pytest.mark.parametrize("registry", [_shipped, _two_members])
+    def test_a_parent_no_default_type_admits_is_the_error_type_gives(self, registry):
+        """--parent is read within the scope the workspace default opens, as under --type: a
+        parent no type of that scope admits is the same error, not a value that only fails at
+        write time (the batch entries' parents stay soft, the lowest rung)."""
+        with pytest.raises(ResolveError) as explicit:
+            resolve(registry(), explicit_type=FAMILY, parent=["BOGUS-1"])
+        with pytest.raises(ResolveError) as default:
+            resolve(
+                registry(),
+                default_type=FAMILY,
+                default_origin="RFE_CREATOR_DEFAULT_TYPE",
+                parent=["BOGUS-1"],
+            )
+        assert default.value.args[0] == explicit.value.args[0]
+        assert default.value.exit_code == 1
 
-# ── the resolve CLI ─────────────────────────────────────────────────────────────
+    @pytest.mark.parametrize(
+        "kwargs, rung",
+        [
+            ({"project": "RHAIRFE"}, "--project"),
+            ({"ids": ["RFE-001"]}, "id grammar"),
+            ({"jql": "project = RHAIRFE"}, "jql project"),
+        ],
+    )
+    def test_an_explicit_signal_still_wins_before_the_parent_pass(self, kwargs, rung):
+        res = resolve(
+            _shipped(),
+            default_type=FAMILY,
+            default_origin="RFE_CREATOR_DEFAULT_TYPE",
+            parent=["BOGUS-1"],
+            **kwargs,
+        )
+        assert (res.type_name, res.rung) == ("rfe", rung)
+
+
+# ── the resolve CLI─────────────────────────────────────────────────────────────
 
 
 class TestResolveCli:
@@ -385,10 +427,13 @@ class TestResolveCli:
 
     @pytest.mark.parametrize("args, env", [(("--headless",), {}), ((), {"CI": "true"})])
     def test_headless_honours_the_environment_twin(self, tmp_path, args, env):
+        _write(tmp_path, WORKSPACE_YAML)
         env = dict(env, RFE_CREATOR_DEFAULT_TYPE=FAMILY)
         result = _cli("resolve", *args, "--workspace-root", str(tmp_path), env=env)
         assert result.returncode == 0, result.stderr
         assert result.stdout == f"TYPE RESOLVED: {MEMBER} (workspace default)\n"
+        assert result.stderr.count("\n") == 1, result.stderr
+        assert "ignoring the workspace bindings file" in result.stderr
 
     def test_an_unknown_default_is_one_error_line(self, tmp_path):
         _write(tmp_path, "default_type: epic\n")
@@ -412,6 +457,12 @@ class TestResolveCli:
             env=_clean_env(),
         )
         assert result.stdout == "TYPE RESOLVED: rfe (legacy default)\n"
+
+    def test_a_parent_wins_over_the_workspace_default(self, tmp_path):
+        _write(tmp_path, "default_type: rfe\n")
+        result = _cli("resolve", "--workspace-root", str(tmp_path), "--parent", "RHAISTRAT-10")
+        assert (result.returncode, result.stderr) == (0, "")
+        assert result.stdout == f"TYPE RESOLVED: {MEMBER} (parent key)\n"
 
 
 # ── launch-vars: the effective PROJECT and BINDING_ENV ──────────────────────────
@@ -457,6 +508,16 @@ class TestLaunchVars:
         )
         assert pairs["PROJECT"] == "ACME"
         assert pairs["BINDING_ENV"] == "RFE_CREATOR_BINDING_RFE_ISSUE_TYPE='Feature Request'"
+
+    def test_the_shorthand_outranks_the_file_as_the_resolve_line_says(self, tmp_path):
+        _write(tmp_path, WORKSPACE_YAML)
+        root, env = str(tmp_path), {"JIRA_PROJECT": "ACME"}
+        line = _cli("resolve", "--workspace-root", root, "RFE-001", env=env).stdout
+        assert "binding override project=ACME" in line
+        block = _cli("launch-vars", "rfe", "submit", "--workspace-root", root, env=env)
+        assert _pairs(block.stdout)["BINDING_ENV"] == (
+            "RFE_CREATOR_BINDING_RFE_ISSUE_TYPE='Feature Request'"
+        )
 
     def test_the_function_without_a_workspace(self):
         reg = _shipped(env={"RFE_CREATOR_BINDING_RFE_PROJECT": "ACME"})
@@ -545,6 +606,8 @@ def test_every_step_zero_passes_the_workspace_root(stage):
         ln.startswith("python3 scripts/type_registry.py resolve --workspace-root . ")
         for ln in resolve_lines
     ), resolve_lines
+    # the classification re-runs of rfe-create carry the flag too (every `resolve --…` does)
+    assert body.count("resolve --") == body.count("resolve --workspace-root . "), stage
     launch = [
         ln
         for ln in body.splitlines()
@@ -556,6 +619,10 @@ def test_every_step_zero_passes_the_workspace_root(stage):
     ]
     assert "`BINDING_ENV=` line is not empty" in body
     assert "run every command exactly as written" in body
+    if stage == "create":
+        # the idea classification runs on `legacy default` only: the file chose the type
+        assert "A `workspace default` line is not the legacy default" in body
+        assert "so this step does not run" in body
 
 
 @pytest.mark.parametrize("prompt", ("fetch-agent", "review-agent", "revise-agent"))
@@ -568,3 +635,25 @@ def test_every_delegated_agent_prompt_applies_the_binding_prefix(prompt):
     assert "`BINDING_ENV=` line is not empty" in body
     assert "before every `python3 scripts/` command" in body
     assert "run every command exactly as written" in body
+
+
+def test_an_entry_script_ignores_the_environment_twin(tmp_path):
+    """submit.py run without --type (a production job) keeps the legacy default whatever
+    RFE_CREATOR_DEFAULT_TYPE says: the rung lives in the resolve CLI only."""
+    arts = tmp_path / "artifacts"
+    (arts / "rfe-tasks").mkdir(parents=True)
+    (arts / "rfe-reviews").mkdir()
+    (arts / "rfe-tasks" / "RFE-001.md").write_text(TASK, encoding="utf-8")
+    (arts / "rfe-reviews" / "RFE-001-review.md").write_text(REVIEW, encoding="utf-8")
+    creds = {"JIRA_SERVER": "https://fake.atlassian.net", "JIRA_USER": "u", "JIRA_TOKEN": "t"}
+    result = subprocess.run(
+        [sys.executable, "scripts/submit.py", "--dry-run", "--artifacts-dir", str(arts)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=_clean_env(**creds, RFE_CREATOR_DEFAULT_TYPE=FAMILY),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Would create RHAIRFE Feature Request: Test RFE" in result.stdout
+    assert "workspace default" not in result.stdout + result.stderr

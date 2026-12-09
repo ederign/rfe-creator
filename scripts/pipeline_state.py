@@ -281,11 +281,17 @@ def _launch_block(state):
     ``bindings:`` in the state (``workspace_bindings``): the block then renders the effective
     ``PROJECT`` and ``BINDING_ENV`` (AISDLC-947), so the delegated agents write to the
     workspace's project. That block is never cached — it depends on the state, not the type.
+    A headless state, or a headless/CI environment, ignores recorded bindings: the file is an
+    interactive trust boundary, whatever a resumed or hand-edited state carries.
     """
     ptype = state.get("type", "rfe")
     workspace = state.get("workspace_bindings")
-    if workspace:
-        return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace)
+    if workspace and not type_registry.is_headless(_TYPES.env, state.get("headless", False)):
+        # The dispatcher itself runs under the skill's BINDING_ENV prefix, so its own environment
+        # carries the typed variables; the delegated agents do not inherit that command-local
+        # prefix. Render against an empty environment, so BINDING_ENV carries every recorded
+        # override instead of being filtered out by the dispatcher's own copy of it.
+        return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace, env={})
     if ptype not in _LAUNCH_BLOCKS:
         _LAUNCH_BLOCKS[ptype] = type_registry.launch_vars(_TYPES.get(ptype), "auto-fix")
     return _LAUNCH_BLOCKS[ptype]

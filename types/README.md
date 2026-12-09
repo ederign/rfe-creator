@@ -476,7 +476,13 @@ without criteria, remote-children skip checks, sibling `Blocks` links, attachmen
    (`binding_env_assignments`), and the skill writes that prefix before every `python3 scripts/`
    command it runs after Step 0, so `submit.py` writes where the resolve line says. Headless,
    `BINDING_ENV` is always empty (the file is not read) and every command keeps its literal
-   text. Unknown top-level keys are ignored. Re-binding a family member to another project here
+   text. Interactive, a non-empty `BINDING_ENV` puts the typed assignments in front of each
+   command, so its text no longer starts with `python3 scripts/` and matches no
+   `Bash(python3 scripts/…)` allow rule: a session that relies on those rules approves each such
+   command by hand. Exporting the same `RFE_CREATOR_BINDING_<TYPE>_*` variables in the shell
+   that starts the session empties `BINDING_ENV` (an environment-covered field is not
+   re-emitted), keeps every command literal and reaches the agents a skill launches. Unknown
+   top-level keys are ignored. Re-binding a family member to another project here
    is the wrong tool for a second project of that family: that is a member descriptor, which the
    file then names in `default_type`.
 
@@ -529,7 +535,7 @@ below), and so do the writers ("Effective binding in the writers" below). `--jso
 | `frontmatter type` | artifact frontmatter `type:` | `--artifact PATH`; the block between the first two `---` lines |
 | `artifact dir` | the artifact's parent directory is one of a type's `dirs` | when there is no frontmatter `type:`; the file stem always joins the ids too, so a stem owned by another type is a conflict, not a silent directory win |
 | `id grammar` | ids through `candidates()` | rungs `local_id_pattern` → `key_prefix` → `local_prefix` → the Jira grammar `^[A-Z][A-Z0-9]+-[0-9]+$` (provisional: every Jira-bound type), each over **effective** bindings; under a `LOCAL_PREFIX` override the descriptor's own pattern and prefix stay read forms, so ids minted before the override still resolve |
-| `parent key` | `--parent KEY`, each batch entry's `parent_key` | the parent-bearing type (`batch.extra_fields` lists `parent_key`) whose `parent_key_pattern_effective` full-matches it (the alignment `condition.prefix` as tie-break among several claimants); batch entries' parents are read only while a family scope is open; no claimant while every scoped type is parent-bearing → exit 1 naming the patterns, otherwise ignored (the task schema judges it at write time) |
+| `parent key` | `--parent KEY`, each batch entry's `parent_key` | the parent-bearing type (`batch.extra_fields` lists `parent_key`) whose `parent_key_pattern_effective` full-matches it (the alignment `condition.prefix` as tie-break among several claimants); `--parent` is read within the scope an explicit `--type` opens or, when nothing else chose, scoped or decided the run, the workspace default's; batch entries' parents only while a family scope is open (softly, never an error, under a workspace-default family with several members); no claimant while every scoped type is parent-bearing → exit 1 naming the patterns, otherwise ignored (the task schema judges it at write time) |
 | `jql project` | `--jql QUERY` | each comparable positive `project` value (`= X`, `in (X, Y)`; negated clauses, names, numeric ids and clause-shaped text inside a quoted literal skipped) → the type bound to it; two values naming two types → conflict; an unbound value → exit 1 naming the projects; `issuetype` is not read — `snapshot_fetch.py` cross-checks it after resolution |
 | `workspace default` | nothing above, and a workspace default type | `RFE_CREATOR_DEFAULT_TYPE` (honoured in every mode; it wins over the file), else — interactive runs of the CLI only — the `default_type:` of the `--workspace-root` `rfe-creator.yaml` (`TypeRegistry.workspace_default_type()`; a headless run ignores it with the one stderr line). Every signal above wins silently; a family with two or more members is ambiguous over them exactly as `--type <family>` with no signal (headless: exit 3 naming `--type <member> or --project <KEY>`); an unknown name → exit 1 (`ERROR: unknown type 'epic' (RFE_CREATOR_DEFAULT_TYPE); registered types: …`) whatever decides the run, before anything is written. A `resolve`-CLI rung: the entry scripts pass no default (`resolve(default_type=None)`) — the skills hand them `--type` after Step 0 — so their legacy default is unchanged |
 | `legacy default` | nothing | `rfe`, when registered |

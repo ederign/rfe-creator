@@ -205,6 +205,40 @@ class TestInit:
         assert "workspace_bindings" not in state
         assert dict(ps._launch_block(state))["BINDING_ENV"] == ""
 
+    def test_the_launch_block_renders_the_bindings_under_the_dispatchers_own_prefix(
+        self, tmp_dir, monkeypatch
+    ):
+        """The skill puts BINDING_ENV before every `python3 scripts/` command, pipeline_state.py
+        included, so the dispatcher's own environment carries the typed variables; the delegated
+        agents do not inherit that command-local prefix, so the block must still carry them."""
+        import type_registry
+
+        state = self._init_with_workspace(tmp_dir, monkeypatch)
+        monkeypatch.setattr(
+            ps, "_TYPES", type_registry.load(env={"RFE_CREATOR_BINDING_RFE_PROJECT": "KONFLUX"})
+        )
+        block = dict(ps._launch_block(state))
+        assert (block["PROJECT"], block["BINDING_ENV"]) == (
+            "KONFLUX",
+            "RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX",
+        )
+
+    def test_recorded_bindings_are_ignored_when_the_state_or_the_environment_is_headless(
+        self, tmp_dir, monkeypatch
+    ):
+        """An interactive state resumed under CI, or a headless state carrying an injected
+        workspace_bindings, renders the descriptor binding: the file is an interactive trust
+        boundary."""
+        import type_registry
+
+        state = self._init_with_workspace(tmp_dir, monkeypatch)
+        monkeypatch.setattr(ps, "_LAUNCH_BLOCKS", {})
+        monkeypatch.setattr(ps, "_TYPES", type_registry.load(env={"CI": "true"}))
+        assert dict(ps._launch_block(state))["BINDING_ENV"] == ""
+        monkeypatch.setattr(ps, "_TYPES", type_registry.load(env={}))
+        assert dict(ps._launch_block(dict(state, headless=True)))["BINDING_ENV"] == ""
+        assert dict(ps._launch_block(state))["BINDING_ENV"] != ""
+
     def test_resets_state_on_reinit(self, tmp_dir):
         """init resets pipeline state even if prior state exists."""
         ps._save_state(make_state(phase="COLLECT", batch=3, reassess_cycle=2))

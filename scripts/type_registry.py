@@ -1365,7 +1365,9 @@ class TypeRegistry:
         if load_workspace_bindings(self.workspace_root):
             ignored.append(f"{WORKSPACE_BINDINGS_KEY}:")
             remedies.append(f"{BINDING_ENV_PREFIX}* variables")
-        if load_workspace_default_type(self.workspace_root) is not None:
+        if load_workspace_default_type(self.workspace_root) is not None and not _env_value(
+            self.env, DEFAULT_TYPE_ENV
+        ):
             ignored.append(f"{WORKSPACE_DEFAULT_TYPE_KEY}:")
             remedies.append(DEFAULT_TYPE_ENV)
         if not ignored:
@@ -2161,7 +2163,7 @@ def resolve(
                 ]
                 claim = prefixed or claim
             if not claim:
-                if soft or any(n not in bearing for n in scope):
+                if soft or any(n not in bearing for n in parent_scope):
                     # a non-bearing type (rfe) is still possible: no signal, the resolved type's
                     # task schema judges the value at write time as before
                     continue
@@ -2169,11 +2171,25 @@ def resolve(
                     f"{label} matches no parent-key pattern of "
                     + ", ".join(
                         f"{n} ({descs[n].parent_key_pattern_effective(env, workspace)})"
-                        for n in scope
+                        for n in parent_scope
                     )
                 )
             take("parent key", label, claim)
 
+    # AISDLC-947: while nothing explicit chose, scoped or decided the run, the workspace default
+    # scopes the --parent pass as `--type <name>` would, so a parent no type of that scope admits
+    # is the same error instead of a value that only fails at write time; an id, an artifact,
+    # --project or a JQL project already given keeps winning silently.
+    parent_scope = scope
+    if (
+        chosen is None
+        and family is None
+        and not deterministic
+        and not provisional
+        and jql is None
+        and default_scope is not None
+    ):
+        parent_scope = default_scope[2]
     parent_inputs = [(f"--parent {k}", k, False) for k in (parent or ())]
     if family is not None:
         parent_inputs += [(f"{batch} item {i} parent_key {k}", k, False) for i, k in batch_parents]
@@ -2546,8 +2562,9 @@ def dimension_key_collisions(names):
 
 # Interactive skills poll through a second prefix the descriptor does not carry (tmp/<type>-poll-).
 _POLL_FILE_PREFIX = "tmp/{type}-poll-"
-# The identity.<tracker> key that names the project a type writes to, per tracker — what the
-# PROJECT launch var renders (the descriptor value, like KEY_PREFIX; never the binding overlay).
+# The identity.<tracker> key that names the project a type writes to, per tracker — the field
+# the PROJECT launch var renders from the EFFECTIVE binding (AISDLC-947; KEY_PREFIX and
+# PARENT_KEY_PREFIX stay descriptor values).
 _TRACKER_PROJECT_KEY = {"jira": "project", "github": "repo"}
 _ASSESS_STAGING = "tmp/rfe-assess/single"
 
@@ -2571,7 +2588,8 @@ def binding_env_assignments(desc, env=None, workspace=None):
     """``[(variable, value)]``: the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` assignments that carry
     the workspace file's overrides of ``desc`` to the writers (AISDLC-947), in ``project,
     issue_type, local_prefix`` order — each field the ``workspace`` mapping overrides and the
-    typed variables in ``env`` (default: the registry's environment) do not, so a writer run
+    environment — the typed variables, or the bare shorthand, which outranks the file
+    (default: the registry's environment) — does not, so a writer run
     with them sees the binding ``desc.binding(env, workspace=workspace)`` reports. Empty
     without a workspace mapping — always so in a headless run, where
     ``TypeRegistry.workspace_bindings`` hands out ``{}``."""
@@ -2582,7 +2600,10 @@ def binding_env_assignments(desc, env=None, workspace=None):
         return []
     if env is None:
         env = desc._env if desc._env is not None else os.environ
-    from_env = desc._env_overrides(env)
+    # The bare JIRA_PROJECT / JIRA_ISSUE_TYPE shorthand is an environment source too: it
+    # outranks the file, so a field it covers is not re-emitted from the file — the writers
+    # then refuse the shorthand exactly as they do without the file.
+    from_env = {**desc._shorthand_overrides(env), **desc._env_overrides(env)}
     return [
         (binding_env_var(desc.name, name), from_file[name])
         for name in BINDING_FIELD_ORDER
@@ -2596,7 +2617,7 @@ def render_binding_env(assignments):
     return " ".join(f"{var}={shlex.quote(value)}" for var, value in assignments)
 
 
-def launch_vars(desc, stage, workspace=None):
+def launch_vars(desc, stage, workspace=None, env=None):
     """The ``KEY=value`` block a launch directive carries for ``stage`` (design §8.3).
 
     Every typed literal a generic ``rfe-*`` body or a prompt skeleton needs — ids, dirs,
@@ -2652,7 +2673,7 @@ def launch_vars(desc, stage, workspace=None):
     comments = bool(desc.get("companions.comments", False))
     parent_prefixes = desc.condition_prefixes("parent_key")
     tracker = desc.get("identity.tracker", "") or ""
-    effective = desc.binding(workspace=workspace)
+    effective = desc.binding(env, workspace=workspace)
     report_prefix = desc.get("snapshot.report_prefix", "") or ""
     size = task_extra.get("size") if isinstance(task_extra, dict) else None
 
@@ -2715,7 +2736,10 @@ def launch_vars(desc, stage, workspace=None):
         # The typed variables that carry the workspace file's overrides to the writers (which
         # read RFE_CREATOR_BINDING_<TYPE>_* only): empty unless an interactive run handed in a
         # workspace mapping that overrides a field the environment does not.
-        ("BINDING_ENV", render_binding_env(binding_env_assignments(desc, workspace=workspace))),
+        (
+            "BINDING_ENV",
+            render_binding_env(binding_env_assignments(desc, env, workspace=workspace)),
+        ),
         ("PARENT_KEY_PREFIX", " or ".join(parent_prefixes)),
         ("STATE_PREFIX", pipe.get("state_prefix", "") or ""),
         ("POLL_PREFIX", pipe.get("poll_prefix", "") or ""),

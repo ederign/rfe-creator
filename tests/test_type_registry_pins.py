@@ -2729,9 +2729,10 @@ class TestSkillLayer:
 
     def test_project_and_parent_key_prefix_launch_vars(self, ctx):
         # AISDLC-851: the typed prose names the tracker project and the parent-key prefix
-        # through the launch block (so a type family's files serve every member); both are
-        # descriptor projections — never the binding overlay, like KEY_PREFIX — and the
-        # second is empty, like PARENT_FIELD, for a type whose dimensions do not read parent_key.
+        # through the launch block (so a type family's files serve every member): PROJECT is
+        # the effective project (the descriptor's here, conftest strips RFE_CREATOR_BINDING_*),
+        # PARENT_KEY_PREFIX a descriptor projection like KEY_PREFIX, empty like PARENT_FIELD for
+        # a type whose dimensions do not read parent_key.
         block = dict(launch(ctx.t))
         pin("identity.jira.project", "launch block PROJECT", ctx.jira["project"], block["PROJECT"])
         pin(
