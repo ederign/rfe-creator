@@ -70,3 +70,13 @@ openshell:
 providers:
   # Replaces the production provider (name: jira) with a literal credential.
   - rfe-creator/jira-provider-eval.yaml
+
+# The eval mounts the raw service-account key as the sandbox's Vertex credential.
+# fullsend >= 0.57.0 (#9508) refuses durable credential host files without this
+# opt-in; it lives here, not in the base, so ordinary runs keep the gate. The
+# entry replaces the base entry of the same dest (the harness-reference's
+# opt-in-a-base-mount rule), keeping its other fields.
+host_files:
+  - src: ${GOOGLE_APPLICATION_CREDENTIALS}
+    dest: /tmp/.gcp-credentials.json
+    allow_durable: true
