@@ -333,7 +333,7 @@ class TestLabelOnlyApproval:
     passing Initiative is recorded as labels and a comment, never transitioned. ``--auto-approve``
     is refused with the parser error before any scan or Jira call. The shared approve gate
     (failing, indeterminate, needs-attention) is covered on the RFE type in
-    tests/test_submit.py::TestAutoApprove."""
+    tests/test_submit.py::TestApprovedTransition."""
 
     def _seed_passing(self, art_dir):
         _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.\n")
