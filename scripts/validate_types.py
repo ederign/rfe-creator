@@ -1551,9 +1551,9 @@ def cross_type_findings(registry, env):
         )
         cross(
             f"external rubric repositories differ across types: {detail} — "
-            "bootstrap.sh keeps one checkout (.context/assess-rfe), cloned from "
+            "bootstrap.sh vendors one rubric tree (.context/assess-rfe), fetched from "
             "the descriptor's pipeline.rubric.repo, so a second external rubric repository "
-            "needs bootstrap support (a checkout per repository) before a descriptor may "
+            "needs bootstrap support (a fetch per repository) before a descriptor may "
             "name it",
             [n for names in repos_by_key.values() for n in names],
         )

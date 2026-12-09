@@ -21,6 +21,9 @@ fi
 for t in ${types}; do
   bash scripts/bootstrap.sh --type "$t"
 done
-bash scripts/fetch-architecture-context.sh
+# The architecture context is an optional dependency (required: false in the type
+# descriptors): a transient GitHub failure keeps whatever tree the checkout already has
+# and must not abort the run under `set -e`.
+bash scripts/fetch-architecture-context.sh || echo "WARN: architecture context unavailable; continuing without a refresh" >&2
 
 echo "rfe-creator pre-script: complete"

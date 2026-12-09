@@ -11,7 +11,10 @@
 #      when that is set (a branch, tag or commit for an ad-hoc run) — and its scorer
 #      agents and skills into .claude/; exports the rubric. (The architecture context
 #      is fetched by scripts/fetch-architecture-context.sh, SETUP's second command.)
-#      Safe to run repeatedly: clones on first run, fetches and re-pins after.
+#      The fetch goes into a private per-run temporary directory outside the working
+#      tree and only plain files are copied into .context/ (fullsend >= 0.58.0 rejects
+#      a checkout containing a nested .git, issue #334), so each run fetches; a full-SHA
+#      pin already vendored is reused without the network.
 #
 # Usage: bootstrap.sh [--type <name>] [--layout]
 #
@@ -383,81 +386,171 @@ else
   REF_SOURCE="types/$PIPELINE_TYPE/type.yaml pipeline.rubric.ref"
 fi
 
-if [ ! -d "$CONTEXT_DIR" ]; then
-  echo "cloning assess-rfe from $ASSESS_REPO ($REPO_SOURCE)"
-  git clone "$ASSESS_REPO" "$CONTEXT_DIR" 2>&1
+# fullsend >= 0.58.0 rejects a target checkout containing a nested .git directory before
+# upload (#334), so no Git checkout may live under the working directory. Each run fetches
+# the rubric repository into a private temporary directory outside the tree, copies the
+# pinned revision out as plain files, and deletes the temporary directory on exit: there is
+# no persistent cache and no reuse between runs. What the workspace keeps is the files in
+# .context/assess-rfe and the revision beside them in .context/assess-rfe.commit, which the
+# run report reads as provenance (AISDLC-193).
+MARKER="$CONTEXT_DIR.commit"
+
+pin_is_full_commit() {
+  # Only a full 40-hex pin can be trusted from the marker alone: an abbreviated SHA, a
+  # branch, a tag, and even a hex-named tag like `cafe` must be fetched to be resolved.
+  case "$1" in '' | *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 40 ]
+}
+
+read_marker() {
+  # The recorded revision, when it is a well-formed 40-hex commit; nothing otherwise.
+  [ -f "$MARKER" ] || return 0
+  local value
+  value="$(cat "$MARKER" 2>/dev/null)" || return 0
+  case "$value" in '' | *[!0-9a-f]*) return 0 ;; esac
+  [ "${#value}" -eq 40 ] || return 0
+  printf '%s\n' "$value"
+}
+
+remove_stale_stages() {
+  # A stage left by a run killed mid-export would otherwise be uploaded with the checkout.
+  # Each stage is named after its run's pid: a live run's stage is left alone (kill -0
+  # fails with EPERM for another user's live process, so ps is the fallback), and a suffix
+  # that is not a pid is not ours to remove.
+  local stage pid
+  for stage in "$1".stage.*; do
+    [ -e "$stage" ] || continue
+    pid="${stage##*.stage.}"
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    kill -0 "$pid" 2>/dev/null || ps -p "$pid" >/dev/null 2>&1 || rm -rf -- "$stage"
+  done
+}
+
+pin_is_commit() {
+  # A commit pin is all-hex, at least 7 characters, and resolves to a commit whose id starts
+  # with it. Anything else — a branch, a tag, even a hex-named one like `cafe` — is a ref
+  # name with nothing to compare HEAD against. $1 is the repository to resolve in.
+  local repo="$1" ref="$2" id
+  case "$ref" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#ref}" -ge 7 ] || return 1
+  id="$(git -C "$repo" rev-parse --verify -q "$ref^{commit}" 2>/dev/null)" || return 1
+  case "$id" in "$ref"*) return 0 ;; *) return 1 ;; esac
+}
+
+# The read-only fast path below may look through a symlinked .context (an eval workspace
+# that links the checkout's). Anything that replaces or removes the tree refuses one first,
+# since the recursive replace would otherwise delete files outside the working directory.
+if [ -L ".context" ]; then
+  CONTEXT_IS_SYMLINK=1
+else
+  CONTEXT_IS_SYMLINK=""
 fi
 
-# A git checkout is whatever `rev-parse --git-dir` accepts: a clone (.git is a
-# directory), a worktree or a submodule (.git is a file). A checkout owned by
-# another user is refused by git ("dubious ownership") and that refusal is
-# respected — never overridden with safe.directory: a foreign-owned repository
-# can carry hooks a checkout would run with this account's privileges. Such a
-# checkout is one git cannot operate on, and its vendored files are used as
-# found (the WARN branch below).
-gitc() {
-  git -C "$CONTEXT_DIR" "$@"
-}
-pin_is_commit() {
-  # A commit pin is all-hex, at least 7 characters, and resolves to a commit
-  # whose id starts with it. Anything else — a branch, a tag, even a hex-named
-  # one like `cafe` — is a ref name with nothing to compare HEAD against.
-  case "$1" in *[!0-9a-f]*) return 1 ;; esac
-  [ "${#1}" -ge 7 ] || return 1
-  local id
-  id="$(gitc rev-parse --verify -q "$1^{commit}" 2>/dev/null)" || return 1
-  case "$id" in "$1"*) return 0 ;; *) return 1 ;; esac
-}
-
-GIT_ERR="$(gitc rev-parse --git-dir 2>&1 >/dev/null)"
-if [ -e "$CONTEXT_DIR/.git" ] && ! gitc rev-parse --git-dir >/dev/null 2>&1; then
-  # Present but unusable (another UID, an unreadable .git): the vendored files
-  # are still there, so keep the pre-pin behaviour — use them, say why.
-  echo "WARN: git cannot operate on $CONTEXT_DIR (${GIT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
-elif ! gitc rev-parse --git-dir >/dev/null 2>&1; then
-  echo "WARN: $CONTEXT_DIR is not a git checkout; the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced" >&2
+# Fast path, no network: a full-SHA pin already vendored is exactly what the marker says.
+# Abbreviated SHAs, branches and tags always fetch (a hex-named tag must never match here).
+if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ] \
+  && [ "$(read_marker)" = "$ASSESS_REF" ]; then
+  # Sweep here too: a run killed mid-export leaves its stage behind while the old marker
+  # still matches the pin, so this fast path is the one the next run takes. Not through a
+  # symlinked .context, where a delete would reach outside the working directory.
+  [ -n "$CONTEXT_IS_SYMLINK" ] || remove_stale_stages "$CONTEXT_DIR"
+  echo "assess-rfe at ${ASSESS_REF:0:12} ($REF_SOURCE, already vendored)"
 else
-  HEAD_SHA="$(gitc rev-parse HEAD 2>/dev/null)" || HEAD_SHA=""
-  AT_PIN=0
-  if [ -n "$HEAD_SHA" ] && pin_is_commit "$ASSESS_REF"; then
-    case "$HEAD_SHA" in "$ASSESS_REF"*) AT_PIN=1 ;; esac
+  if [ -n "$CONTEXT_IS_SYMLINK" ]; then
+    echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
+    exit 1
   fi
-  if [ "$AT_PIN" -eq 1 ]; then
-    # Already where the pin says: no network, nothing to move.
-    echo "assess-rfe at ${HEAD_SHA:0:12} ($REF_SOURCE, already checked out)"
+  remove_stale_stages "$CONTEXT_DIR"
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/rfe-creator-assess.XXXXXX")" || {
+    echo "ERROR: could not create a temporary directory for the assess-rfe fetch" >&2
+    exit 1
+  }
+  trap 'rm -rf -- "$TMP"' EXIT
+  echo "fetching assess-rfe from $ASSESS_REPO ($REPO_SOURCE)"
+  if ! git init -q "$TMP/src" || ! git -C "$TMP/src" remote add origin "$ASSESS_REPO"; then
+    echo "ERROR: could not prepare the temporary assess-rfe repository in $TMP" >&2
+    exit 1
+  fi
+  FETCH_FAILED=""
+  # A shallow fetch serves a branch, tag or full SHA (GitHub serves reachable commits by
+  # name) into FETCH_HEAD; an abbreviated SHA, or a server that refuses a SHA want, needs
+  # the full fetch, after which the ref resolves locally. Neither is the network's failure.
+  if git -C "$TMP/src" fetch --quiet --depth 1 origin "$ASSESS_REF"; then
+    TARGET="FETCH_HEAD"
+  elif git -C "$TMP/src" fetch --quiet origin; then
+    TARGET="$ASSESS_REF"
   else
-    # Refresh the objects (a detached checkout cannot `pull`); offline, the
-    # cached objects may already hold the pin.
-    gitc fetch --quiet origin 2>&1 || echo "WARN: assess-rfe fetch failed, using cached objects" >&2
-    # A full SHA (GitHub serves reachable commits by name) or a branch/tag
-    # override lands in FETCH_HEAD; an abbreviated SHA only resolves locally.
-    if gitc fetch --quiet origin "$ASSESS_REF" 2>/dev/null; then
-      CHECKOUT_TARGET="FETCH_HEAD"
-    else
-      CHECKOUT_TARGET="$ASSESS_REF"
-    fi
-    if CHECKOUT_ERR="$(gitc checkout --quiet --detach "$CHECKOUT_TARGET" 2>&1 >/dev/null)"; then
-      HEAD_SHA="$(gitc rev-parse HEAD 2>/dev/null)"
-      if pin_is_commit "$ASSESS_REF"; then
-        case "$HEAD_SHA" in
-          "$ASSESS_REF"*) ;;
-          *)
-            echo "ERROR: assess-rfe checkout is at $HEAD_SHA, not the pinned $ASSESS_REF ($REF_SOURCE)" >&2
-            exit 1
-            ;;
-        esac
-      fi
-      echo "assess-rfe at ${HEAD_SHA:0:12} ($REF_SOURCE)"
-    elif [ -z "$HEAD_SHA" ]; then
-      # No readable HEAD and no way to move: git cannot operate here either.
-      echo "WARN: git cannot check out $CONTEXT_DIR (${CHECKOUT_ERR:-unknown error}); the rubric pin $ASSESS_REF ($REF_SOURCE) is not enforced, using the checkout as is" >&2
-    else
-      # A positive mismatch: HEAD is readable, is not the pin, and the pin
-      # cannot be reached. git's own message tells a commit the remote lacks
-      # from local modifications or a stale index.lock.
-      echo "ERROR: could not check out assess-rfe at $ASSESS_REF ($REF_SOURCE) in $CONTEXT_DIR (HEAD is ${HEAD_SHA:0:12}): ${CHECKOUT_ERR:-no error text}" >&2
+    FETCH_FAILED=1
+  fi
+  if [ -z "$FETCH_FAILED" ]; then
+    if ! CHECKOUT_ERR="$(git -C "$TMP/src" checkout --quiet --detach "$TARGET" 2>&1 >/dev/null)"; then
+      echo "ERROR: could not check out assess-rfe at $ASSESS_REF ($REF_SOURCE) in the fetched repository: ${CHECKOUT_ERR:-no error text}" >&2
       exit 1
     fi
+    HEAD_SHA="$(git -C "$TMP/src" rev-parse HEAD 2>/dev/null)" || HEAD_SHA=""
+    if [ -z "$HEAD_SHA" ]; then
+      echo "ERROR: could not read the fetched assess-rfe revision for $ASSESS_REF ($REF_SOURCE)" >&2
+      exit 1
+    fi
+    if pin_is_commit "$TMP/src" "$ASSESS_REF"; then
+      case "$HEAD_SHA" in
+        "$ASSESS_REF"*) ;;
+        *)
+          echo "ERROR: assess-rfe checkout is at $HEAD_SHA, not the pinned $ASSESS_REF ($REF_SOURCE)" >&2
+          exit 1
+          ;;
+      esac
+    fi
+    # Export into a staging sibling and swap it in only after the archive pipeline
+    # succeeds: a failed export must not leave the workspace without the tree it had.
+    # `git archive HEAD` carries no Git metadata, so the copy has no nested .git.
+    STAGE="$CONTEXT_DIR.stage.$$"
+    if ! rm -rf -- "$STAGE" || ! mkdir -p -- "$STAGE"; then
+      echo "ERROR: could not prepare a staging directory for the vendored tree" >&2
+      exit 1
+    fi
+    if ! ( set -o pipefail; git -C "$TMP/src" archive --format=tar HEAD | tar -xf - -C "$STAGE" ); then
+      rm -rf -- "$STAGE"
+      echo "ERROR: could not materialize assess-rfe from the fetched repository" >&2
+      exit 1
+    fi
+    # Delete the old marker before the swap and write the new one after it, so a crash
+    # leaves no marker (unknown provenance), never a stale one.
+    if ! rm -f -- "$MARKER" || ! rm -rf -- "$CONTEXT_DIR" || ! mv -- "$STAGE" "$CONTEXT_DIR"; then
+      rm -rf -- "$STAGE"
+      echo "ERROR: could not replace $CONTEXT_DIR with the vendored tree" >&2
+      exit 1
+    fi
+    if ! printf '%s\n' "$HEAD_SHA" > "$MARKER"; then
+      echo "WARN: could not record the vendored assess-rfe revision in $MARKER; the run report's rubric commit will be null" >&2
+    fi
+    echo "assess-rfe at ${HEAD_SHA:0:12} ($REF_SOURCE)"
+  else
+    # Offline. A tree already vendored is kept. A legacy checkout's HEAD is read before its
+    # .git is stripped (the upload rejects it), but only when git reports that checkout
+    # itself as the top level — otherwise git would walk upward into the enclosing
+    # repository and attribute its HEAD to the vendored files (the latent bug of #334).
+    KEPT=""
+    if [ -d "$CONTEXT_DIR" ]; then
+      if KEPT_TOP="$(git -C "$CONTEXT_DIR" rev-parse --show-toplevel 2>/dev/null)" \
+        && [ "$(cd "$CONTEXT_DIR" 2>/dev/null && pwd -P)" = "$(cd "$KEPT_TOP" 2>/dev/null && pwd -P)" ]; then
+        KEPT="$(git -C "$CONTEXT_DIR" rev-parse HEAD 2>/dev/null)" || KEPT=""
+      fi
+      find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
+      [ -z "$KEPT" ] || printf '%s\n' "$KEPT" > "$MARKER"
+    fi
+    # A full-SHA pin that the vendored tree demonstrably does not satisfy is the positive
+    # mismatch main refused; an unknown provenance (no tree, no marker) stays a warning.
+    # A marker with no tree beside it (update-deps removed the tree but not the marker)
+    # names nothing, so it is not a mismatch.
+    if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ]; then
+      VENDORED_COMMIT="$(read_marker)"
+      if [ -n "$VENDORED_COMMIT" ] && [ "$VENDORED_COMMIT" != "$ASSESS_REF" ]; then
+        echo "ERROR: assess-rfe pin $ASSESS_REF ($REF_SOURCE) is unreachable offline and the vendored tree is at $VENDORED_COMMIT" >&2
+        exit 1
+      fi
+    fi
+    echo "WARN: assess-rfe fetch failed; using the existing $CONTEXT_DIR (pin $ASSESS_REF ($REF_SOURCE) not verified)" >&2
   fi
 fi
 
