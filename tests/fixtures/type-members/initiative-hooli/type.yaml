@@ -5,8 +5,8 @@
 # (`--extra-roots tests/fixtures/type-members`; `load(root=TYPES_ROOT, extra_roots=[...])`; or
 # RFE_CREATOR_EXTRA_TYPES plus RFE_CREATOR_EXTRA_TYPES_ALLOWLIST in a headless subprocess). Own keys
 # only — MEMBER_OWN_KEYS plus the four prefixes a second member must own (cross rules 3, 4, 8, 9) and
-# what the project changes; display defaults, issue type, split link type, state_map (Approved:
-# inherited, never reached by the HOOLI emulator workflow), labels, schema, stages, prompts,
+# what the project changes; display defaults, issue type, split link type, state_map (no approved:
+# the family is label-only, AISDLC-206), labels, schema, stages, prompts,
 # dimensions, rubric pin, eval dataset, experiment and thresholds are the family's.
 # Enabling a real second project is a separate decision: types/README.md "Second member".
 schema_version: 1

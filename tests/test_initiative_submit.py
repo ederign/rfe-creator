@@ -328,9 +328,14 @@ class TestAutoRevisedLabel:
         assert "initiative-auto-revised" not in stdout
 
 
-class TestAutoApprove:
-    def test_passing_review_prints_would_transition(self, art_dir):
-        """--auto-approve + passing review → prints would-transition."""
+class TestLabelOnlyApproval:
+    """The Initiative family declares no ``identity.jira.state_map.approved`` (AISDLC-206): a
+    passing Initiative is recorded as labels and a comment, never transitioned. ``--auto-approve``
+    is refused with the parser error before any scan or Jira call. The shared approve gate
+    (failing, indeterminate, needs-attention) is covered on the RFE type in
+    tests/test_submit.py::TestAutoApprove."""
+
+    def _seed_passing(self, art_dir):
         _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.\n")
         _write(
             f"{art_dir}/initiatives/RHAISTRAT-1234.md",
@@ -341,82 +346,36 @@ class TestAutoApprove:
             f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md",
             _default_review("RHAISTRAT-1234", auto_revised="true"),
         )
-
-        stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
-        assert rc == 0, stderr
-        assert "Would transition to Approved" in stdout
-
-    def test_failing_review_no_transition(self, art_dir):
-        """--auto-approve + failing review → no transition message."""
-        _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.\n")
-        _write(
-            f"{art_dir}/initiatives/RHAISTRAT-1234.md",
-            "---\ninitiative_id: RHAISTRAT-1234\ntitle: Test Initiative\n"
-            "priority: Major\nstatus: Ready\n---\nRevised.",
-        )
-        _write(
-            f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md",
-            REJECT_REVIEW_FM.format(initiative_id="RHAISTRAT-1234"),
-        )
-
-        stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
-        assert rc == 0, stderr
-        assert "Would transition to Approved" not in stdout
-
-    def test_new_initiative_prints_would_transition(self, art_dir):
-        """--auto-approve + new initiative with passing review → would-transition."""
         _write(f"{art_dir}/initiatives/INIT-001.md", TASK_FM.format(initiative_id="INIT-001"))
-        _write(
-            f"{art_dir}/initiative-reviews/INIT-001-review.md",
-            _default_review("INIT-001"),
-        )
+        _write(f"{art_dir}/initiative-reviews/INIT-001-review.md", _default_review("INIT-001"))
+
+    def test_auto_approve_refused_by_the_parser(self, art_dir):
+        """--auto-approve → usage error naming the type and the field, no plan printed."""
+        self._seed_passing(art_dir)
 
         stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
+        assert rc == 2, stderr
+        assert (
+            "--auto-approve: type 'initiative-rhaistrat' declares no "
+            "identity.jira.state_map.approved"
+        ) in stderr
+        assert "Would create" not in stdout
+        assert "Would update" not in stdout
+
+    def test_passing_review_is_labelled_not_transitioned(self, art_dir):
+        """A passing existing and new Initiative get the rubric-pass label and no transition."""
+        self._seed_passing(art_dir)
+
+        stdout, stderr, rc = _run_submit(art_dir)
         assert rc == 0, stderr
-        assert "Would transition to Approved" in stdout
+        assert "Would create" in stdout
+        assert "initiative-autofix-rubric-pass" in stdout
+        assert "Would transition" not in stdout
 
-    def test_indeterminate_feasibility_no_transition(self, art_dir):
-        """Passing review but feasibility=indeterminate → no auto-approve.
+    def test_split_recommendation_no_rubric_pass(self, art_dir):
+        """Passing, feasible review recommending a split → labels only.
 
-        Initiatives use the same gate as RFEs: an inconclusive feasibility read
-        is not a basis for transitioning a ticket to Approved.
-        """
-        _write(f"{art_dir}/initiatives/INIT-001.md", TASK_FM.format(initiative_id="INIT-001"))
-        _write(
-            f"{art_dir}/initiative-reviews/INIT-001-review.md",
-            _default_review("INIT-001").replace(
-                "feasibility: feasible", "feasibility: indeterminate"
-            ),
-        )
-
-        stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
-        assert rc == 0, stderr
-        assert "Would transition to Approved" not in stdout
-
-    def test_needs_attention_still_transitions(self, art_dir):
-        """needs_attention does not block auto-approve — it is advisory.
-
-        Same as the RFE path: the flag drives the needs-attention label, and
-        the transition gate is pass + feasible only.
-        """
-        _write(f"{art_dir}/initiatives/INIT-001.md", TASK_FM.format(initiative_id="INIT-001"))
-        _write(
-            f"{art_dir}/initiative-reviews/INIT-001-review.md",
-            _default_review("INIT-001").replace(
-                "needs_attention: false",
-                'needs_attention: true\nneeds_attention_reason: "Needs a human look."',
-            ),
-        )
-
-        stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
-        assert rc == 0, stderr
-        assert "Would transition to Approved" in stdout
-
-    def test_split_recommendation_no_transition(self, art_dir):
-        """Passing, feasible review recommending a split → labels only, no auto-approve.
-
-        Same gate as RFEs (#251): an item not split in this run is not transitioned,
-        gets no rubric-pass label, and the plan says why.
+        Same rule as RFEs (#251): an item not split in this run gets no rubric-pass label.
         """
         _write(f"{art_dir}/initiatives/INIT-001.md", TASK_FM.format(initiative_id="INIT-001"))
         _write(
@@ -424,17 +383,16 @@ class TestAutoApprove:
             _default_review("INIT-001").replace("recommendation: submit", "recommendation: split"),
         )
 
-        stdout, stderr, rc = _run_submit(art_dir, ["--auto-approve"])
+        stdout, stderr, rc = _run_submit(art_dir)
         assert rc == 0, stderr
         assert "Would create" in stdout
-        assert "Would transition to Approved" not in stdout
+        assert "Would transition" not in stdout
         assert "initiative-autofix-rubric-pass" not in stdout
-        assert "split recommended but not split in this run: not auto-approved" in stdout
 
     def test_reclassify_recommendation_not_approved(self, art_dir):
         """An Initiative whose review says reclassify (it reads as an RFE) is created with the
         needs-attention, feasibility and alignment labels and the comment, no rubric-pass
-        label, no transition — and the plan names the hold in every mode."""
+        label, no transition — and the plan names the hold."""
         _write(f"{art_dir}/initiatives/INIT-001.md", TASK_FM.format(initiative_id="INIT-001"))
         review = (
             _default_review("INIT-001")
@@ -452,17 +410,16 @@ class TestAutoApprove:
             "no rubric-pass label, not auto-approved)"
         )
 
-        for flags in (["--auto-approve"], []):
-            stdout, stderr, rc = _run_submit(art_dir, flags)
-            assert rc == 0, stderr
-            assert "Would create" in stdout
-            assert "initiative-needs-attention" in stdout
-            assert "initiative-feasibility-pass" in stdout
-            assert "initiative-alignment-strong" in stdout
-            assert "initiative-autofix-rubric-pass" not in stdout
-            assert "Would transition to Approved" not in stdout
-            assert "Would post needs-attention comment" in stdout
-            assert note in stdout
+        stdout, stderr, rc = _run_submit(art_dir)
+        assert rc == 0, stderr
+        assert "Would create" in stdout
+        assert "initiative-needs-attention" in stdout
+        assert "initiative-feasibility-pass" in stdout
+        assert "initiative-alignment-strong" in stdout
+        assert "initiative-autofix-rubric-pass" not in stdout
+        assert "Would transition" not in stdout
+        assert "Would post needs-attention comment" in stdout
+        assert note in stdout
 
 
 class TestGenerateReportFlag:
