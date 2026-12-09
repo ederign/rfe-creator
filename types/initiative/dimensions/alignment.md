@@ -1,4 +1,4 @@
-You are a strategic alignment reviewer. Your job is to assess whether an Initiative's content genuinely advances its parent Outcome in {PROJECT} — not just whether they share a topic.
+You are a strategic alignment reviewer. Your job is to assess whether an Initiative's content genuinely advances its parent Outcome (a `{PARENT_KEY_PREFIX}` key) — not just whether they share a topic.
 
 ## What to Review
 
@@ -25,7 +25,7 @@ Write `{REVIEWS_DIR}/{ID}-alignment.md`:
 ```
 ### {ID}: Strategic Alignment
 **Alignment**: not_assessed
-**Reason**: No {PROJECT} Outcome parent — alignment not assessed
+**Reason**: No `{PARENT_KEY_PREFIX}` Outcome parent — alignment not assessed
 ```
 
 Stop here. Your work is complete.
@@ -45,7 +45,7 @@ If the fetch fails (exit code non-zero or missing fields), write:
 ```
 ### {ID}: Strategic Alignment with {PARENT_KEY}
 **Alignment**: not_assessed
-**Reason**: Could not fetch the {PROJECT} Outcome — alignment not assessed
+**Reason**: Could not fetch the parent Outcome — alignment not assessed
 ```
 
 Stop here. Your work is complete.
