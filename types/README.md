@@ -481,7 +481,9 @@ without criteria, remote-children skip checks, sibling `Blocks` links, attachmen
    `Bash(python3 scripts/…)` allow rule: a session that relies on those rules approves each such
    command by hand. Exporting the same `RFE_CREATOR_BINDING_<TYPE>_*` variables in the shell
    that starts the session empties `BINDING_ENV` (an environment-covered field is not
-   re-emitted), keeps every command literal and reaches the agents a skill launches. Unknown
+   re-emitted), keeps every command literal and reaches the agents a skill launches. The
+   non-interactive `rfe-auto-fix` never prefixes a command: on a non-empty `BINDING_ENV` it stops
+   and asks for the exported variables. Unknown
    top-level keys are ignored. Re-binding a family member to another project here
    is the wrong tool for a second project of that family: that is a member descriptor, which the
    file then names in `default_type`.

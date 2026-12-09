@@ -205,23 +205,24 @@ class TestInit:
         assert "workspace_bindings" not in state
         assert dict(ps._launch_block(state))["BINDING_ENV"] == ""
 
-    def test_the_launch_block_renders_the_bindings_under_the_dispatchers_own_prefix(
+    def test_an_exported_binding_covers_the_file_field_in_the_launch_block(
         self, tmp_dir, monkeypatch
     ):
-        """The skill puts BINDING_ENV before every `python3 scripts/` command, pipeline_state.py
-        included, so the dispatcher's own environment carries the typed variables; the delegated
-        agents do not inherit that command-local prefix, so the block must still carry them."""
+        """The auto-fix skill never prefixes a command, so the dispatcher's environment holds only
+        genuine overrides: an exported typed variable outranks the file, whatever value it
+        carries, and the delegated block renders it as PROJECT with no BINDING_ENV."""
         import type_registry
 
         state = self._init_with_workspace(tmp_dir, monkeypatch)
-        monkeypatch.setattr(
-            ps, "_TYPES", type_registry.load(env={"RFE_CREATOR_BINDING_RFE_PROJECT": "KONFLUX"})
-        )
-        block = dict(ps._launch_block(state))
-        assert (block["PROJECT"], block["BINDING_ENV"]) == (
-            "KONFLUX",
-            "RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX",
-        )
+        for exported in ("ACME", "KONFLUX"):
+            monkeypatch.setattr(ps, "_LAUNCH_BLOCKS", {})
+            monkeypatch.setattr(
+                ps,
+                "_TYPES",
+                type_registry.load(env={"RFE_CREATOR_BINDING_RFE_PROJECT": exported}),
+            )
+            block = dict(ps._launch_block(state))
+            assert (block["PROJECT"], block["BINDING_ENV"]) == (exported, "")
 
     def test_recorded_bindings_are_ignored_when_the_state_or_the_environment_is_headless(
         self, tmp_dir, monkeypatch

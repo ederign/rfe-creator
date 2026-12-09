@@ -287,11 +287,11 @@ def _launch_block(state):
     ptype = state.get("type", "rfe")
     workspace = state.get("workspace_bindings")
     if workspace and not type_registry.is_headless(_TYPES.env, state.get("headless", False)):
-        # The dispatcher itself runs under the skill's BINDING_ENV prefix, so its own environment
-        # carries the typed variables; the delegated agents do not inherit that command-local
-        # prefix. Render against an empty environment, so BINDING_ENV carries every recorded
-        # override instead of being filtered out by the dispatcher's own copy of it.
-        return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace, env={})
+        # Render against the dispatcher's real environment: the auto-fix skill never runs a
+        # command under a BINDING_ENV prefix (it stops instead and asks for exported variables),
+        # so the environment holds only genuine overrides. They outrank the file, so a field
+        # they cover is neither rendered from the file nor re-emitted in BINDING_ENV.
+        return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace)
     if ptype not in _LAUNCH_BLOCKS:
         _LAUNCH_BLOCKS[ptype] = type_registry.launch_vars(_TYPES.get(ptype), "auto-fix")
     return _LAUNCH_BLOCKS[ptype]

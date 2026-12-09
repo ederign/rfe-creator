@@ -39,7 +39,7 @@ In JQL mode there are no ids to forward: run `python3 scripts/type_registry.py r
 python3 scripts/type_registry.py launch-vars <type> auto-fix --workspace-root . [--headless]
 ```
 
-**Workspace file.** `--workspace-root .` points both commands at `rfe-creator.yaml` in the working directory, if there is one. An interactive run honours it: its `default_type:` decides the type when no argument does (the line then reads `(workspace default)`; any explicit signal still wins), and its `bindings:` set the type's project (`PROJECT=`). A headless or CI run ignores the file, with one stderr line, and honours only `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables. When the block's `BINDING_ENV=` line is not empty, write its value and a space before every `python3 scripts/` command you run from here on, so the scripts write to that project. When it is empty, run every command exactly as written.
+**Workspace file.** `--workspace-root .` points both commands at `rfe-creator.yaml` in the working directory, if there is one. An interactive run honours it: its `default_type:` decides the type when no argument does (the line then reads `(workspace default)`; any explicit signal still wins), and its `bindings:` set the type's project (`PROJECT=`). A headless or CI run ignores the file, with one stderr line, and honours only `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables. This skill never prefixes a command, since a prefixed command matches no `Bash(python3 scripts/…)` allow rule and this skill never waits for an approval. When the block's `BINDING_ENV=` line is not empty, stop before Step 1 and report it: the workspace file binds a field the environment does not, so tell the user to export the `BINDING_ENV` assignments in the shell that starts the session (or pass `--headless`, which ignores the file) and rerun. When it is empty, run every command exactly as written.
 
 ### 1. Init
 
@@ -47,7 +47,7 @@ python3 scripts/type_registry.py launch-vars <type> auto-fix --workspace-root . 
 python3 scripts/pipeline_state.py init {TYPE_FLAG} --workspace-root . [--batch-size N] [--headless] [--announce-complete]
 ```
 
-Pass `--headless` only when the caller passed it. `--workspace-root .` records the workspace file's `bindings:` in the pipeline state (an interactive run only), so the launch blocks the dispatcher prints for the delegated fetch, review and revise agents carry the same `PROJECT` and `BINDING_ENV` as the one above.
+Pass `--headless` only when the caller passed it. `--workspace-root .` records the workspace file's `bindings:` in the pipeline state (an interactive run only), so the launch blocks the dispatcher prints for the delegated fetch, review and revise agents carry the same `PROJECT` as the one above, and an empty `BINDING_ENV` (a field the environment covers is never re-emitted from the file).
 
 ### 2. IDs
 
