@@ -1070,6 +1070,7 @@ class TestRubricPin:
         result = self._run(self._env(drop_in_root, url, first))
         assert result.returncode == 1
         assert ".context is a symlink" in result.stderr
+        assert f"in {workdir.parent.resolve()}, then retry" in result.stderr
         assert (outside / "keep.md").read_text() == "keep\n"
         assert not (outside / "assess-rfe").exists()
 
@@ -1169,23 +1170,21 @@ class TestRubricPin:
 
     def test_an_unwritable_marker_warns(self, workdir, drop_in_root, assess_repo, tmp_path):
         """The marker is the whole provenance record: a failed write must say so. A `mv`
-        shim makes .context read-only right after the swap, so only the marker write fails."""
+        shim puts a directory at the marker path right after the swap, so only the marker
+        write fails — for root too, which a permission-based failure would not stop."""
         url, first, second = assess_repo
         fakebin = tmp_path / "fakebin"
         fakebin.mkdir()
         mv = fakebin / "mv"
         mv.write_text(
             f'#!/bin/sh\n"{shutil.which("mv")}" "$@" || exit $?\n'
-            'case "$*" in *assess-rfe.stage.*) chmod 555 .context ;; esac\n'
+            'case "$*" in *assess-rfe.stage.*) mkdir .context/assess-rfe.commit ;; esac\n'
             "exit 0\n"
         )
         mv.chmod(0o755)
         env = self._env(drop_in_root, url, first)
         env["PATH"] = f"{fakebin}{os.pathsep}{env['PATH']}"
-        try:
-            result = self._run(env)
-        finally:
-            os.chmod(workdir / ".context", 0o755)
+        result = self._run(env)
         assert result.returncode == 0, result.stderr
         assert "could not record the vendored assess-rfe revision" in result.stderr
         assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()

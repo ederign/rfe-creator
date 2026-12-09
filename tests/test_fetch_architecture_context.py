@@ -247,6 +247,38 @@ class TestArchitectureContext:
         assert result.returncode == 1
         assert not dead_stage.exists()
 
+    def test_a_stale_stage_is_swept_before_a_failed_version_lookup(self, tmp_path):
+        """A crashed run's stage is removed even when the version lookup finds nothing."""
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        dead_stage = wd / ".context" / f"architecture-context.stage.{_dead_pid()}"
+        dead_stage.mkdir(parents=True)
+        fakebin = _fakebin(tmp_path)
+        _shim(fakebin, "curl", "printf '[]'\n")
+        _good_clone(fakebin)
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 1
+        assert "Could not detect latest architecture version" in result.stdout
+        assert not dead_stage.exists()
+
+    def test_a_failed_refresh_strips_a_legacy_clones_git_and_keeps_its_files(self, tmp_path):
+        """A legacy sparse clone's .git must not survive a failed refresh into the upload."""
+        wd = tmp_path / "wd"
+        existing = wd / CONTEXT
+        _write(str(existing / "architecture" / LATEST / "PLATFORM.md"), "# kept\n")
+        _write(str(existing / ".git" / "HEAD"), "ref: refs/heads/main\n")
+        _write(str(existing / "architecture" / LATEST / ".git"), "gitdir: x\n")
+        fakebin = _fakebin(tmp_path)
+        _failing_clone(fakebin)
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 1
+        assert list(existing.rglob(".git")) == []
+        assert _tree(existing) == {os.path.join("architecture", LATEST, "PLATFORM.md"): b"# kept\n"}
+
     def test_the_per_run_temp_dir_is_removed(self, tmp_path):
         wd = tmp_path / "wd"
         wd.mkdir()

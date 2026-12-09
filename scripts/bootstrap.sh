@@ -457,7 +457,8 @@ if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ] \
   echo "assess-rfe at ${ASSESS_REF:0:12} ($REF_SOURCE, already vendored)"
 else
   if [ -n "$CONTEXT_IS_SYMLINK" ]; then
-    echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
+    LINKED_CHECKOUT="$(cd .context 2>/dev/null && dirname "$(pwd -P)")" || LINKED_CHECKOUT="the checkout .context links to"
+    echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it. Run 'bash scripts/bootstrap.sh --type $PIPELINE_TYPE' in $LINKED_CHECKOUT, then retry" >&2
     exit 1
   fi
   remove_stale_stages "$CONTEXT_DIR"

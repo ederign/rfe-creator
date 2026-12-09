@@ -13,13 +13,6 @@ fi
 
 CONTEXT_DIR=".context/architecture-context"
 
-LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
-
-if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
-  echo "Could not detect latest architecture version"
-  exit 1
-fi
-
 remove_stale_stages() {
   # A stage left by a run killed mid-export would otherwise be uploaded with the checkout.
   # Each stage is named after its run's pid: a live run's stage is left alone (kill -0
@@ -41,9 +34,21 @@ if [ -L ".context" ]; then
   exit 1
 fi
 
-# Sweep before the fetch: a run killed mid-export leaves its stage behind, and the next
-# run may fail (or be refused) before reaching the staging step below.
+# Sweep before the version lookup and the fetch: a run killed mid-export leaves its stage
+# behind, and the next run may fail (or be refused) before reaching the staging step below.
 remove_stale_stages "$CONTEXT_DIR"
+
+# A legacy sparse clone keeps its .git, which a failed refresh below would otherwise leave
+# for the upload to reject. A successful refresh replaces the tree anyway; a failed one
+# keeps the content files without the metadata.
+[ -d "$CONTEXT_DIR" ] && find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} +
+
+LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
+
+if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
+  echo "Could not detect latest architecture version"
+  exit 1
+fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/rfe-creator-arch.XXXXXX")" || {
   echo "ERROR: could not create a temporary directory for the architecture-context fetch" >&2
