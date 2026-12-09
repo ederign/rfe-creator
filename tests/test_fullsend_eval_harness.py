@@ -35,6 +35,7 @@ EXPECTED_DIFF = {
     "env.sandbox.JIRA_SERVER",
     "env.sandbox.JIRA_USER",
     "env.sandbox.CLAUDE_CODE_SUBAGENT_MODEL",
+    "env.sandbox.CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
     "env.runner.JIRA_SERVER",
     "env.runner.JIRA_USER",
     "env.runner.JIRA_TOKEN",
@@ -172,6 +173,7 @@ def test_eval_values():
         "JIRA_SERVER": EVAL_JIRA_SERVER,
         "JIRA_USER": EVAL_JIRA_USER,
         "CLAUDE_CODE_SUBAGENT_MODEL": "${AGENT_EVAL_SUBAGENT_MODEL}",
+        "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
     }
     # Literals, so a host without Jira credentials passes fullsend's env validation.
     assert child["env"]["runner"] == {

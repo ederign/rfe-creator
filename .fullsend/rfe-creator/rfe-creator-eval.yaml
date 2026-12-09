@@ -57,6 +57,10 @@ env:
     JIRA_USER: "eval"
     # Exported by the eval runner; the base pins a literal.
     CLAUDE_CODE_SUBAGENT_MODEL: "${AGENT_EVAL_SUBAGENT_MODEL}"
+    # Without it a launch that names a model (rfe-review's `model: opus`) beats
+    # CLAUDE_CODE_SUBAGENT_MODEL, so a run of another family left those agents on
+    # Opus. Claude Code >= 2.1.257. Eval only: production keeps its launches' models.
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1"
   runner:
     # Literals, so a host without Jira credentials passes env validation.
     JIRA_SERVER: "https://redhat.atlassian.net"

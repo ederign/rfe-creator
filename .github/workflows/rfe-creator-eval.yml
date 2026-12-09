@@ -6,11 +6,13 @@
 #   GITLAB_TRIGGER_URL    — https://gitlab.com/api/v4/projects/<project-id>/trigger/pipeline
 #
 # Manually triggered by a maintainer from the Actions tab. Enter the PR
-# number to evaluate and the work item type (default rfe). Only users with
-# write access can run this workflow.
+# number to evaluate, the work item type (default rfe) and, optionally, the
+# Claude model under evaluation and the reasoning effort (blank: the eval
+# config's). Only users with write access can run this workflow.
 #
 # The steps below can fail this job: an unreadable PR, an unknown work item
-# type, or a GitLab trigger endpoint that rejects the request (the curl uses
+# type, a malformed model or effort, or a GitLab trigger endpoint that rejects
+# the request (the curl uses
 # --fail-with-body, so a bad token or URL goes red here). But once GitLab
 # accepts the trigger, this job exits and never learns the outcome — a green
 # run means only that the pipeline was created, not that the eval ran,
@@ -43,6 +45,21 @@ on:
         required: true
         type: string
         default: rfe
+      # Free text, validated below: the model under evaluation (a full Claude
+      # model id, the skill and its subagents both) and the reasoning effort.
+      # Blank is sent as blank, which rfe-creator-eval reads as unset: the eval
+      # config's models.skill / models.subagent and runner.effort decide, so a
+      # change to the configs is not shadowed by a default pinned here.
+      model:
+        description: "Claude model under evaluation, a full id (e.g. claude-opus-5-5); blank: the eval config's"
+        required: false
+        type: string
+        default: ""
+      effort:
+        description: "Reasoning effort: low, medium, high, xhigh, max (xhigh needs Opus 4.7 or later; older models run it as high); blank: the eval config's"
+        required: false
+        type: string
+        default: ""
       quick_mode:
         description: "Quick mode: 2 cases only (~$5 vs ~$50)"
         type: boolean
@@ -94,6 +111,29 @@ jobs:
             exit 1
           fi
 
+      # Model and effort are free text too, and the GitLab side may not fail
+      # loudly on a bad value, so they are checked here. The model must be a
+      # full Claude model id (claude-opus-5-5, claude-3-5-sonnet-20241022, or a
+      # Vertex snapshot claude-opus-4-5@20251101): an alias (opus) resolves inside the sandbox to
+      # whatever the pinned Claude Code maps it to, which the PR comment cannot
+      # show, and the CI job has no OpenRouter route or key.
+      - name: Check the model and effort
+        env:
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_EFFORT: ${{ inputs.effort }}
+        run: |
+          if [ -n "${EVAL_MODEL}" ] && [[ ! "${EVAL_MODEL}" =~ ^claude(-[a-z0-9]+)*-[0-9][a-z0-9]*(-[a-z0-9]+)*(@[0-9]{8})?$ ]]; then
+            echo "::error::the model input is not a full Claude model id (e.g. claude-opus-5-5)"
+            exit 1
+          fi
+          case "${EVAL_EFFORT}" in
+            ""|low|medium|high|xhigh|max) ;;
+            *)
+              echo "::error::the effort input is not one of low, medium, high, xhigh, max"
+              exit 1
+              ;;
+          esac
+
       - name: Trigger rfe-creator-eval on GitLab
         env:
           GITLAB_TRIGGER_TOKEN: ${{ secrets.GITLAB_TRIGGER_TOKEN }}
@@ -103,6 +143,8 @@ jobs:
           PR_REF: ${{ steps.pr.outputs.ref }}
           REPO: ${{ github.repository }}
           EVAL_TYPE: ${{ inputs.type }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_EFFORT: ${{ inputs.effort }}
           QUICK_MODE: ${{ inputs.quick_mode }}
         run: |
           curl --fail-with-body \
@@ -114,5 +156,8 @@ jobs:
             --form-string "variables[GITHUB_HEAD_REF]=${PR_REF}" \
             --form-string "variables[GITHUB_REPO]=${REPO}" \
             --form-string "variables[EVAL_TYPE]=${EVAL_TYPE}" \
+            --form-string "variables[MODEL]=${EVAL_MODEL}" \
+            --form-string "variables[SUBAGENT_MODEL]=${EVAL_MODEL}" \
+            --form-string "variables[EFFORT]=${EVAL_EFFORT}" \
             --form-string "variables[QUICK_MODE]=${QUICK_MODE}" \
             "${GITLAB_TRIGGER_URL}"
