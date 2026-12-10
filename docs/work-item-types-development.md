@@ -202,8 +202,8 @@ pin.
 
 `main` wins over the prose; each is commented inline: `resplit.below: 2` for both
 (`check_right_sized.py` reads it since PR-2a, so the initiative `1` of §8.2 is a deliberate later
-behaviour change, Q3), `rubric.ref` is the full SHA `bootstrap.sh` checks out and verifies
-(one shared assess-rfe checkout, so both descriptors pin the same commit — validate_types cross rule 6;
+behaviour change, Q3), `rubric.ref` is the full SHA `bootstrap.sh` fetches and verifies
+(one shared vendored assess-rfe tree, so both descriptors pin the same commit — validate_types cross rule 6;
 `ASSESS_RFE_REF` overrides for an ad-hoc run), `rubric.repo` carries the full URL the bootstrap holds, rfe
 `snapshot.prefix` is `issue-snapshot-` (submit's `''` is a grandfathered sentinel projection),
 `query_default` has no consumer, `auto_created`/`auto_revised`/`split_result`/`split_original` are

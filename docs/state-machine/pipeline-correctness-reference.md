@@ -231,7 +231,7 @@ The three `rfe-creator-feasibility-*` labels are mutually exclusive: at most one
 | `ASSESS_PARSE_TYPE` | Parse `--type rfe\|initiative-rhaistrat` (default `rfe`; a type family name such as `initiative` resolves to its sole member); reject unknown args/types with exit 2 | `bootstrap.sh` |
 | `ASSESS_LAYOUT` | When the working directory is not the plugin checkout: link the plugin's `scripts/` and `types/` into it (every entry is checked before any link is made; an entry that already is the link is left alone; a foreign entry → exit 3, never a fallback to absolute paths); then, inside a git repository, append to the repository's `info/exclude` (`git rev-parse --git-path`, entries anchored with `--show-prefix`) what this run wrote — best effort: a note when unwritable. `--layout` appends the two links and `tmp/` only and exits 0, ahead of the skip check; the normal run performs the same layout step after the skip check and appends the vendored set as well. A checkout cwd is a no-op | `bootstrap.sh` (`lay_out_working_directory`, `note_excludes`) |
 | `ASSESS_BOOTSTRAP_CHECK` | Check `RFE_SKIP_BOOTSTRAP` env var | `bootstrap.sh` |
-| `ASSESS_CLONE_OR_PULL` | Resolve the pin (`ASSESS_RFE_REF`, else the type's `pipeline.rubric.ref` via the registry, else the descriptor's `ref:` line; none → exit 2); clone if absent; then, in a git checkout (`rev-parse --git-dir`; git's ownership check is respected, so another UID's clone is a checkout git cannot operate on): HEAD already at a commit pin → continue without the network; otherwise fetch (failure → WARN, cached objects), fetch the ref, detached checkout, and verify HEAD starts with a commit pin (all-hex, ≥7, resolves to itself — a hex-named tag is a ref). A checkout git cannot open, or a non-git vendored copy, WARNs and continues unpinned | `bootstrap.sh` |
+| `ASSESS_CLONE_OR_PULL` | Resolve the pin (`ASSESS_RFE_REF`, else the type's `pipeline.rubric.ref` via the registry, else the descriptor's `ref:` line; none → exit 2). A full-SHA pin already vendored with `.context/assess-rfe.commit` equal to it → continue without the network. Otherwise fetch into a per-run `mktemp -d` outside the working tree (shallow by ref, falling back to a full fetch for an abbreviated SHA), detached checkout, and verify HEAD starts with a commit pin (all-hex, ≥7, resolves to itself — a hex-named tag is a ref); export `git archive HEAD` into a staging sibling, swap it into `.context/assess-rfe` and record the revision in the sibling marker. Offline: keep an existing tree and strip a legacy `.git`, WARN unpinned, unless the marker names a different full-SHA pin (error) | `bootstrap.sh` |
 | `ASSESS_VALIDATE_RUBRIC` | Validate RFE rubric file exists | `bootstrap.sh` |
 | `ASSESS_VALIDATE_TYPE_RUBRIC` | For the requested type, rfe included: validate the descriptor's `pipeline.rubric.path` exists under `.context/assess-rfe` after the clone (registry first, the descriptor's `rubric:` lines without Python, a member's through its `extends:` family) | `bootstrap.sh` |
 | `ASSESS_COPY_SKILLS` | Copy skills + patch PLUGIN_ROOT | `bootstrap.sh` |
@@ -239,7 +239,7 @@ The three `rfe-creator-feasibility-*` labels are mutually exclusive: at most one
 | `ASSESS_VALIDATE_SCORER_AGENT` | For the requested type, rfe included: validate `.claude/agents/<pipeline.scorer_agent>.md` was installed (`rfe-scorer.md`, `initiative-scorer.md`) | `bootstrap.sh` |
 | `ASSESS_EXPORT_RUBRIC` | Export rubric to `artifacts/rfe-rubric.md`. Failure silently swallowed (`2>/dev/null \|\| true`); pipeline proceeds without rubric export. | `bootstrap.sh` |
 | `ASSESS_BOOTSTRAP_DONE` | Bootstrap complete | `bootstrap.sh` |
-| `ASSESS_BOOTSTRAP_FAILED` | Exit 3: the working directory carries a `scripts/` or `types/` that is not the plugin's (layout refusal), or the link could not be made. Exit 2: no pin readable, or a usage error (`--type` without a value, an unknown argument or type). Exit 1: a positive pin mismatch — HEAD readable, not the pin, and the fetch/checkout to it failed (git's stderr is printed) — or a checkout that landed elsewhere; or the required rubric / scorer agent missing after the checkout | `bootstrap.sh:128,189-212,216-229,247-252` |
+| `ASSESS_BOOTSTRAP_FAILED` | Exit 3: the working directory carries a `scripts/` or `types/` that is not the plugin's (layout refusal), or the link could not be made. Exit 2: no pin readable, or a usage error (`--type` without a value, an unknown argument or type). Exit 1: `.context` is a symlink and the pin is not already vendored (the message names the checkout to re-bootstrap; every eval case workspace links `.context`); the temporary directory or repository could not be prepared; the fetched repository could not be checked out at the pin, HEAD could not be read, or HEAD does not start with a commit pin; the archive, staging or swap into `.context/assess-rfe` failed; offline, the marker names a full-SHA commit other than the full-SHA pin; or the required rubric / scorer agent is missing after the vendoring | `bootstrap.sh` |
 | `ASSESS_PREP` | Clean stale files + copy task file to `/tmp/rfe-assess/single/` | `prep_assess.py` |
 | `ASSESS_AGENT_EXEC` | Agent reads rubric + data, writes result | `rfe-review/SKILL.md` Step 2 |
 | `ASSESS_POLL` | Adaptive polling (60/30/15s intervals) | `check_review_progress.py` |
@@ -1045,13 +1045,22 @@ etc.) are not required in dry-run mode (`submit.py:153-156`).
 
 ### 5.10 Architecture Context Fetch Fallback Behavior
 
-`fetch-architecture-context.sh` exits 1 if the GitHub API version-detection
-call fails (line 14-17), with no fallback to cached version. However, when
-the repo is already cloned, `git pull --quiet` (line 21) has no error handling —
-if pull fails, the script silently continues and reports success using stale
-cached content. Both the `RFE_SKIP_BOOTSTRAP` env var guard (line 5-8) and the
-review SKILL.md Step 1.5 ("If architecture fetch fails, proceed without it")
-provide additional mitigation.
+`fetch-architecture-context.sh` refuses to refresh through a symlinked
+`.context` (nothing is deleted; an eval workspace that links the checkout's
+`.context` keeps whatever that checkout holds, with a warning naming the checkout
+to refresh, and exits 1 when it holds no tree). Otherwise it first sweeps stale
+stages and strips any nested `.git` from an existing
+`.context/architecture-context` (a legacy sparse clone), so no failure below
+leaves Git metadata for the upload to reject. It then exits 1
+if the GitHub API version-detection call fails, with no fallback to a cached
+version. The clone goes into a per-run temporary directory outside the working
+tree and its sparse paths are copied into `.context/architecture-context` through
+a staging sibling; a failed clone, sparse checkout or export exits 1 and leaves the
+existing tree's files in place, so the previous version stays usable. There is no
+`git pull` and no persistent checkout. The `RFE_SKIP_BOOTSTRAP` env var guard, the review SKILL.md Step 1.5
+("If architecture fetch fails, proceed without it") and the host pre-script
+(which treats this required: false dependency as non-fatal) all keep a fetch
+failure from aborting a run.
 
 ### 5.11 normalize_for_compare DRY Violation
 

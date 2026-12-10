@@ -47,7 +47,7 @@ Follow "Adding a type" in [`types/README.md`](../types/README.md): copy `types/r
 extension points, run `python3 scripts/validate_types.py` (gate 1) and, after
 `bash scripts/bootstrap.sh`, `python3 scripts/validate_types.py --with-deps` (gate 2).
 Keep `pipeline.rubric.repo` and `pipeline.rubric.ref` identical to the shipped descriptors: the
-bootstrap clones that repository once, at that commit, into `.context/assess-rfe`, and gate 1 refuses
+bootstrap fetches that repository at that commit and copies its files into `.context/assess-rfe`, and gate 1 refuses
 a second external rubric repository or a second pin (rule 6) until the bootstrap can keep a checkout
 per repository.
 

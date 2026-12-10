@@ -3311,7 +3311,8 @@ class TestManifestsAndDocs:
 
     def test_update_deps_and_gitignore_cover_the_vendored_set(self):
         # rows: 230 — rfe-creator.update-deps/SKILL.md; .gitignore vendored list (PR1-22)
-        expected = {CONTEXT_DIR, ".claude/skills/export-rubric"}
+        marker = f"{CONTEXT_DIR}.commit"  # bootstrap.sh MARKER, beside the tree (#334)
+        expected = {CONTEXT_DIR, marker, ".claude/skills/export-rubric"}
         for t in TYPES:
             c = _ctx(t)
             expected.add(f".claude/skills/{Path(c.pipe['rubric']['path']).parts[1]}")
@@ -3328,7 +3329,7 @@ class TestManifestsAndDocs:
             removed,
         )
         ignored = {ln.rstrip("/") for ln in read(".gitignore").splitlines()}
-        assert expected - {CONTEXT_DIR} <= ignored, expected - ignored
+        assert expected - {CONTEXT_DIR, marker} <= ignored, expected - ignored
 
 
 # ── published cross-pipeline contract strings (R7, PR1-29) ────────────────────────────────────

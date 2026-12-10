@@ -48,9 +48,9 @@ def _touch(path):
 def fake_checkout(tmp_path):
     """A working dir with a pre-existing .context/assess-rfe.
 
-    The directory being present sends the script down the `git pull` branch,
-    which fails on a non-repo and is swallowed by its `|| echo WARN` — so these
-    tests never touch the network.
+    Under the per-run fetch (#334) a run that uses this tree is the offline case: it
+    keeps the tree, warns and continues. The runs are pointed at a nonexistent origin
+    (OFFLINE_REPO), so these tests never touch the network.
     """
     ctx = tmp_path / ".context" / "assess-rfe"
     os.makedirs(ctx)
@@ -69,15 +69,21 @@ def in_tmp(tmp_path):
     os.chdir(orig)
 
 
+# An origin that cannot be reached: a run pointed here never touches the network and is
+# the offline case (keep the existing tree, warn and continue).
+OFFLINE_REPO = "file:///nonexistent/assess-rfe"
+
+
 def _env_no_skip():
-    return {
-        k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")
-    }
+    env = {k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")}
+    env["ASSESS_RFE_REPO"] = OFFLINE_REPO
+    return env
 
 
 def _run(*args):
-    env = {k: v for k, v in os.environ.items() if k not in ("ASSESS_RFE_REF", "RFE_SKIP_BOOTSTRAP")}
-    result = subprocess.run(["bash", SCRIPT, *args], capture_output=True, text=True, env=env)
+    result = subprocess.run(
+        ["bash", SCRIPT, *args], capture_output=True, text=True, env=_env_no_skip()
+    )
     return result.stdout, result.stderr, result.returncode
 
 
@@ -806,6 +812,16 @@ class TestRubricPin:
             ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
         ).stdout.strip()
 
+    @staticmethod
+    def _marker(workdir):
+        """The revision bootstrap recorded beside the vendored tree (#334)."""
+        return (workdir / ".context" / "assess-rfe.commit").read_text().strip()
+
+    @staticmethod
+    def _checkout_heads(workdir):
+        """Every .git under .context/ — the upload rejects a checkout that has one."""
+        return list((workdir / ".context").rglob(".git"))
+
     @pytest.fixture
     def assess_repo(self, tmp_path):
         """A local assess-rfe stand-in with two commits; returns (url, first_sha, second_sha)."""
@@ -866,11 +882,11 @@ class TestRubricPin:
         result = self._run(self._env(drop_in_root, url, first, descriptor_repo=url))
         assert result.returncode == 0, result.stderr
         assert (
-            f"cloning assess-rfe from {url} (types/memo/type.yaml pipeline.rubric.repo)"
+            f"fetching assess-rfe from {url} (types/memo/type.yaml pipeline.rubric.repo)"
             in result.stdout
         )
-        assert self._git(workdir / ".context" / "assess-rfe", "remote", "get-url", "origin") == url
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert self._marker(workdir) == first
 
     def test_env_repo_override_wins_over_the_descriptor(
         self, workdir, tmp_path, drop_in_root, assess_repo
@@ -883,12 +899,9 @@ class TestRubricPin:
             self._env(drop_in_root, url, first, descriptor_repo=url, ASSESS_RFE_REPO=mirror_url)
         )
         assert result.returncode == 0, result.stderr
-        assert f"cloning assess-rfe from {mirror_url} (ASSESS_RFE_REPO)" in result.stdout
-        assert (
-            self._git(workdir / ".context" / "assess-rfe", "remote", "get-url", "origin")
-            == mirror_url
-        )
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert f"fetching assess-rfe from {mirror_url} (ASSESS_RFE_REPO)" in result.stdout
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert self._marker(workdir) == first
 
     def _run(self, env):
         return subprocess.run(
@@ -899,28 +912,35 @@ class TestRubricPin:
         url, first, second = assess_repo
         result = self._run(self._env(drop_in_root, url, first))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert self._marker(workdir) == first
+        # No nested checkout is left in the uploaded tree.
+        assert self._checkout_heads(workdir) == []
         assert (
             f"assess-rfe at {first[:12]} (types/memo/type.yaml pipeline.rubric.ref)"
             in result.stdout
         )
 
-    def test_cached_checkout_is_moved_to_the_pin(self, workdir, drop_in_root, assess_repo):
-        """The second run of the day: the clone exists at the other commit."""
+    def test_an_online_run_replaces_a_tree_vendored_at_another_commit(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """The plain-files tree from an earlier run is replaced wholesale, marker included."""
         url, first, second = assess_repo
-        subprocess.run(["git", "clone", "-q", url, ".context/assess-rfe"], check=True)
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == second
+        stale = workdir / ".context" / "assess-rfe"
+        _touch(str(stale / "stale.md"))
+        (workdir / ".context" / "assess-rfe.commit").write_text(second + "\n")
         result = self._run(self._env(drop_in_root, url, first))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert not (stale / "stale.md").exists()
+        assert (stale / RFE_RUBRIC).is_file()
+        assert self._marker(workdir) == first
 
     def test_env_override_wins_over_the_pin(self, workdir, drop_in_root, assess_repo):
         url, first, second = assess_repo
         result = self._run(self._env(drop_in_root, url, first, ASSESS_RFE_REF=second))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == second
-        # The fresh clone already sits on the default branch head, which is the override.
-        assert f"assess-rfe at {second[:12]} (ASSESS_RFE_REF, already checked out)" in result.stdout
+        assert self._marker(workdir) == second
+        assert f"assess-rfe at {second[:12]} (ASSESS_RFE_REF)" in result.stdout
 
     def test_branch_override_is_accepted_without_a_sha_check(
         self, workdir, drop_in_root, assess_repo
@@ -928,7 +948,7 @@ class TestRubricPin:
         url, first, second = assess_repo
         result = self._run(self._env(drop_in_root, url, first, ASSESS_RFE_REF="main"))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == second
+        assert self._marker(workdir) == second
 
     def test_unresolvable_pin_fails_loudly(self, workdir, drop_in_root, assess_repo):
         url, first, second = assess_repo
@@ -937,126 +957,357 @@ class TestRubricPin:
         assert f"could not check out assess-rfe at {'0' * 40}" in result.stderr
         assert "types/memo/type.yaml pipeline.rubric.ref" in result.stderr
 
-    def _clone_at(self, url, sha):
+    def _vendor(self, workdir, sha):
+        """A plain-files tree vendored at ``sha``: the assets the memo run checks, no .git."""
+        _add_rfe_assets(workdir / ".context" / "assess-rfe")
+        (workdir / ".context" / "assess-rfe.commit").write_text(sha + "\n")
+
+    @staticmethod
+    def _dead_pid():
+        """The pid of a process that has already exited."""
+        return subprocess.run(
+            ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    @staticmethod
+    def _add_marker(workdir, sha):
+        (workdir / ".context" / "assess-rfe.commit").write_text(sha + "\n")
+
+    def test_a_tree_already_vendored_at_the_pin_needs_no_network(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A full-SHA pin already vendored is the no-network fast path: no fetch is tried."""
+        url, first, second = assess_repo
+        self._vendor(workdir, first)
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert "already vendored" in result.stdout
+        assert "fetching assess-rfe" not in result.stdout
+        assert "fetch failed" not in result.stderr
+        assert self._marker(workdir) == first
+
+    def test_offline_with_the_vendored_tree_at_the_pin_warns_and_keeps_it(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """An abbreviated pin cannot take the fast path; offline it keeps the tree it has."""
+        url, first, second = assess_repo
+        self._vendor(workdir, first)
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first[:12]))
+        assert result.returncode == 0, result.stderr
+        assert "WARN: assess-rfe fetch failed; using the existing" in result.stderr
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert self._marker(workdir) == first
+
+    def test_offline_with_a_different_vendored_commit_fails(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A full pin the vendored tree demonstrably does not satisfy is the positive
+        mismatch: offline, that is an error, not a warning."""
+        url, first, second = assess_repo
+        self._vendor(workdir, second)
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 1
+        assert f"pin {first}" in result.stderr
+        assert f"unreachable offline and the vendored tree is at {second}" in result.stderr
+
+    def test_an_offline_run_strips_a_legacy_checkout_and_records_its_head(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A tree vendored by the old design is still a checkout: read its HEAD, then strip
+        the nested .git the upload rejects, and record the revision for the run report."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
         subprocess.run(["git", "clone", "-q", url, ".context/assess-rfe"], check=True)
         subprocess.run(
-            ["git", "-C", ".context/assess-rfe", "checkout", "-q", "--detach", sha], check=True
+            ["git", "-C", ".context/assess-rfe", "checkout", "-q", "--detach", first], check=True
         )
-        # Offline from here on: every fetch fails.
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert self._checkout_heads(workdir) == []
+        assert self._marker(workdir) == first
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+
+    def test_an_offline_marker_write_replaces_a_symlink_instead_of_following_it(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """As on the success path, the offline marker is unlinked before it is written, so a
+        link planted at the marker path never redirects the write outside the workspace."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
+        subprocess.run(["git", "clone", "-q", url, ".context/assess-rfe"], check=True)
+        subprocess.run(
+            ["git", "-C", ".context/assess-rfe", "checkout", "-q", "--detach", first], check=True
+        )
+        outside = workdir.parent / "outside.txt"
+        outside.write_text("keep\n")
+        os.symlink(str(outside), str(workdir / ".context" / "assess-rfe.commit"))
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert outside.read_text() == "keep\n"
+        assert not (workdir / ".context" / "assess-rfe.commit").is_symlink()
+        assert self._marker(workdir) == first
+
+    def test_an_online_marker_write_replaces_a_symlink_instead_of_following_it(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """The online twin: the path every run takes unlinks the marker before the swap, so
+        a link planted at the marker path never redirects the write outside the workspace."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
+        outside = workdir.parent / "outside.txt"
+        outside.write_text("keep\n")
+        os.symlink(str(outside), str(workdir / ".context" / "assess-rfe.commit"))
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert outside.read_text() == "keep\n"
+        assert not (workdir / ".context" / "assess-rfe.commit").is_symlink()
+        assert self._marker(workdir) == first
+
+    def test_an_offline_run_never_reads_the_enclosing_repositorys_head(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """#334's latent bug: a plain .context/assess-rfe inside a workspace that is itself a
+        git repository makes git walk upward. The script must not record (or trust) the
+        workspace's HEAD as the vendored revision, and must leave that repository untouched."""
+        url, first, second = assess_repo
+        subprocess.run(["git", "init", "-q", str(workdir)], check=True)
+        ident = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
+        subprocess.run(
+            ["git", "-C", str(workdir), "commit", "-q", "--allow-empty", "-m", "workspace"],
+            check=True,
+            env=ident,
+        )
+        workspace_head = self._git(workdir, "rev-parse", "HEAD")
+        workspace_refs = self._git(workdir, "for-each-ref")
+        workspace_remotes = self._git(workdir, "remote")
+        _add_rfe_assets(workdir / ".context" / "assess-rfe")
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert "WARN: assess-rfe fetch failed; using the existing" in result.stderr
+        assert not (workdir / ".context" / "assess-rfe.commit").exists()
+        assert self._git(workdir, "rev-parse", "HEAD") == workspace_head
+        assert self._git(workdir, "rev-parse", "--show-toplevel") == str(workdir.resolve())
+        assert self._git(workdir, "for-each-ref") == workspace_refs
+        assert self._git(workdir, "remote") == workspace_remotes
+
+    def test_a_symlinked_context_is_refused(self, workdir, drop_in_root, assess_repo):
+        """Replacing the tree through a symlinked .context would delete files outside it."""
+        url, first, second = assess_repo
+        outside = workdir.parent / "outside"
+        outside.mkdir()
+        (outside / "keep.md").write_text("keep\n")
+        os.symlink(str(outside), str(workdir / ".context"))
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 1
+        assert ".context is a symlink" in result.stderr
+        assert f"in {workdir.parent.resolve()}, then retry" in result.stderr
+        assert (outside / "keep.md").read_text() == "keep\n"
+        assert not (outside / "assess-rfe").exists()
+
+    def test_a_symlinked_context_with_a_branch_pin_names_the_full_sha_remedy(
+        self, workdir, drop_in_root, assess_repo, tmp_path
+    ):
+        """Only a full SHA takes the fast path, so re-bootstrapping the checkout cannot help a
+        branch pin through a link: the message says to pin the full commit instead."""
+        url, first, second = assess_repo
+        checkout = tmp_path / "checkout"
+        self._vendor(checkout, first)
+        os.symlink(str(checkout / ".context"), str(workdir / ".context"))
+        result = self._run(self._env(drop_in_root, url, first, ASSESS_RFE_REF="main"))
+        assert result.returncode == 1
+        assert "branch, tag or abbreviated pin" in result.stderr
+        assert f"{checkout.resolve()}/.context/assess-rfe.commit" in result.stderr
+        assert "then retry" not in result.stderr
+
+    @pytest.mark.parametrize("with_work_tree", [False, True])
+    def test_an_inherited_git_dir_never_reaches_the_callers_repository(
+        self, workdir, drop_in_root, assess_repo, tmp_path, with_work_tree
+    ):
+        """An exported GIT_DIR (and GIT_WORK_TREE) must not redirect the temporary
+        repository's init, remote, fetch and checkout into the caller's repository."""
+        url, first, second = assess_repo
+        caller = tmp_path / "caller"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(caller)], check=True)
+        (caller / "tracked.txt").write_text("mine\n")
+        subprocess.run(["git", "-C", str(caller), "add", "-A"], check=True)
         subprocess.run(
             [
                 "git",
                 "-C",
-                ".context/assess-rfe",
-                "remote",
-                "set-url",
-                "origin",
-                "file:///nonexistent",
+                str(caller),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "caller",
             ],
             check=True,
         )
-
-    def test_checkout_already_at_the_pin_needs_no_network(self, workdir, drop_in_root, assess_repo):
-        """Review finding 1(a): HEAD already equals the pin — fine, continue, no fetch."""
-        url, first, second = assess_repo
-        self._clone_at(url, first)
-        result = self._run(self._env(drop_in_root, url, first))
+        head = self._git(caller, "rev-parse", "HEAD")
+        extra = {"GIT_DIR": str(caller / ".git")}
+        if with_work_tree:
+            extra["GIT_WORK_TREE"] = str(caller)
+        result = self._run(self._env(drop_in_root, url, first, **extra))
         assert result.returncode == 0, result.stderr
-        assert "already checked out" in result.stdout
-        assert "fetch failed" not in result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert self._marker(workdir) == first
+        assert self._git(caller, "rev-parse", "HEAD") == head
+        assert self._git(caller, "symbolic-ref", "HEAD") == "refs/heads/main"
+        assert self._git(caller, "remote") == ""
+        assert not (caller / ".git" / "shallow").exists()
+        assert self._git(caller, "status", "--porcelain") == ""
+        assert (caller / "tracked.txt").read_text() == "mine\n"
 
-    def test_offline_cached_objects_reach_the_pin(self, workdir, drop_in_root, assess_repo):
-        """The fetch fails but the cached objects hold the pin: a warning, then the move."""
-        url, first, second = assess_repo
-        self._clone_at(url, second)
-        result = self._run(self._env(drop_in_root, url, first))
-        assert result.returncode == 0, result.stderr
-        assert "WARN: assess-rfe fetch failed, using cached objects" in result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
-
-    def test_positive_mismatch_fails_with_git_error_text(self, workdir, drop_in_root, assess_repo):
-        """Review finding 1(c): HEAD readable, not the pin, pin unreachable — exit 1, and git's
-        own message is printed so the operator can tell a missing commit from a stale lock."""
-        url, first, second = assess_repo
-        self._clone_at(url, second)
-        result = self._run(self._env(drop_in_root, url, "0" * 40))
-        assert result.returncode == 1
-        assert f"could not check out assess-rfe at {'0' * 40}" in result.stderr
-        assert f"HEAD is {second[:12]}" in result.stderr
-        assert re.search(r"fatal|error", result.stderr), result.stderr
-
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root can read a mode-000 directory")
-    def test_unoperable_checkout_warns_and_continues(self, workdir, drop_in_root, assess_repo):
-        """Review finding 1(b): git cannot open the checkout (here an unreadable .git; in
-        production a checkout owned by another UID, which git refuses as "dubious ownership"
-        and this script never overrides) — warn, keep the vendored files as found, no git
-        write, exit 0."""
-        url, first, second = assess_repo
-        self._clone_at(url, second)
-        git_dir = workdir / ".context" / "assess-rfe" / ".git"
-        os.chmod(git_dir, 0)
-        try:
-            result = self._run(self._env(drop_in_root, url, first))
-        finally:
-            os.chmod(git_dir, 0o755)
-        assert result.returncode == 0, result.stderr
-        assert "WARN: git cannot operate on .context/assess-rfe" in result.stderr
-        assert "is not enforced, using the checkout as is" in result.stderr
-        # Nothing was checked out: HEAD is where the (untrusted) checkout left it.
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == second
-        # The skills were still vendored from the checkout as found.
-        assert (
-            workdir / ".claude" / "skills" / "assess-rfe" / "scripts" / "agent_prompt.md"
-        ).is_file()
-
-    def test_dubious_ownership_is_respected_not_overridden(
+    def test_a_nested_git_in_the_vendored_tree_forces_a_refetch(
         self, workdir, drop_in_root, assess_repo
     ):
-        """CodeRabbit on #198: git's own ownership refusal, not a filesystem permission. With
-        GIT_TEST_ASSUME_DIFFERENT_OWNER git reports "dubious ownership" for every command on
-        the checkout; the script must take the WARN-and-continue branch — vendored files
-        copied, HEAD untouched, no fetch. A `safe.directory` override in the script would
-        make this test fail: git would then accept the checkout and move HEAD to the pin.
-
-        Not every git build or config honours the hook (the GitHub ubuntu runner does not:
-        lint.yml run 35604448686 saw rev-parse and checkout succeed and only the fetch fail),
-        so the test probes git first and skips itself, with the reason, where the premise
-        does not hold. The mode-000 test above is the unconditional unopenable-checkout guard.
-        """
+        """A .git that survived an offline strip must not let the fast path keep it."""
         url, first, second = assess_repo
-        self._clone_at(url, second)
-        env = self._env(drop_in_root, url, first, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
-        probe = subprocess.run(
-            ["git", "-C", ".context/assess-rfe", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        if probe.returncode == 0 or "dubious ownership" not in probe.stderr:
-            version = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
-            safe_dirs = {
-                scope: subprocess.run(
-                    ["git", "config", scope, "--get-all", "safe.directory"],
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip()
-                for scope in ("--system", "--global")
-            }
-            pytest.skip(
-                "this git does not refuse the checkout under GIT_TEST_ASSUME_DIFFERENT_OWNER=1: "
-                f"{version.strip()}; probe rc={probe.returncode} stderr={probe.stderr.strip()!r}; "
-                f"safe.directory system={safe_dirs['--system']!r} global={safe_dirs['--global']!r}"
-            )
+        self._vendor(workdir, first)
+        (workdir / ".context" / "assess-rfe" / ".git").mkdir()
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert "already vendored" not in result.stdout
+        assert self._checkout_heads(workdir) == []
+        assert self._marker(workdir) == first
+
+    def test_a_successful_fallback_fetch_prints_no_git_errors(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """An abbreviated pin needs the full fetch; the refused shallow want's `fatal:` line
+        is noise on a run that succeeded."""
+        url, first, second = assess_repo
+        result = self._run(self._env(drop_in_root, url, first[:12]))
+        assert result.returncode == 0, result.stderr
+        assert "fatal:" not in result.stderr
+        assert self._marker(workdir) == first
+
+    def test_a_failed_export_keeps_the_previous_tree(
+        self, workdir, drop_in_root, assess_repo, tmp_path
+    ):
+        """A failed archive/export must not leave the workspace without the tree it had."""
+        url, first, second = assess_repo
+        self._vendor(workdir, second)
+        (workdir / ".context" / "assess-rfe" / "old.md").write_text("old\n")
+        fakebin = tmp_path / "fakebin"
+        fakebin.mkdir()
+        tar = fakebin / "tar"
+        tar.write_text("#!/bin/sh\nexit 1\n")
+        tar.chmod(0o755)
+        env = self._env(drop_in_root, url, first)
+        env["PATH"] = f"{fakebin}{os.pathsep}{env['PATH']}"
+        result = self._run(env)
+        assert result.returncode == 1
+        assert "could not materialize assess-rfe" in result.stderr
+        assert (workdir / ".context" / "assess-rfe" / "old.md").is_file()
+        assert self._marker(workdir) == second
+
+    def test_the_per_run_temp_dir_is_removed(self, workdir, drop_in_root, assess_repo, tmp_path):
+        """No temporary clone is left behind, on success or on failure."""
+        url, first, second = assess_repo
+        tmpdir = tmp_path / "run-tmp"
+        tmpdir.mkdir()
+        env = self._env(drop_in_root, url, first)
+        env["TMPDIR"] = str(tmpdir)
         result = self._run(env)
         assert result.returncode == 0, result.stderr
-        assert "WARN: git cannot operate on .context/assess-rfe" in result.stderr
-        assert "dubious ownership" in result.stderr
-        assert "fetch failed" not in result.stderr
-        assert (
-            workdir / ".claude" / "skills" / "assess-rfe" / "scripts" / "agent_prompt.md"
-        ).is_file()
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == second
+        assert os.listdir(tmpdir) == []
+        # Move the marker off the pin, so the failed run fetches and exports (no fast path).
+        self._add_marker(workdir, second)
+        fakebin = tmp_path / "fakebin"
+        fakebin.mkdir()
+        tar = fakebin / "tar"
+        tar.write_text("#!/bin/sh\nexit 1\n")
+        tar.chmod(0o755)
+        env["PATH"] = f"{fakebin}{os.pathsep}{env['PATH']}"
+        result = self._run(env)
+        assert result.returncode == 1
+        assert os.listdir(tmpdir) == []
+
+    def test_a_stale_stage_is_swept_and_a_live_ones_is_kept(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A killed run's stage must not be uploaded; a concurrently running one is left."""
+        url, first, second = assess_repo
+        dead_stage = workdir / ".context" / f"assess-rfe.stage.{self._dead_pid()}"
+        live_stage = workdir / ".context" / f"assess-rfe.stage.{os.getpid()}"
+        odd_stage = workdir / ".context" / "assess-rfe.stage.not-a-pid"
+        for stage in (dead_stage, live_stage, odd_stage):
+            stage.mkdir(parents=True)
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert not dead_stage.exists()
+        assert live_stage.exists()
+        assert odd_stage.exists()
+        # The fast path is what follows a crash (the old marker still matches the pin), so
+        # it must sweep too.
+        late_dead = workdir / ".context" / f"assess-rfe.stage.{self._dead_pid()}"
+        late_dead.mkdir()
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert "already vendored" in result.stdout
+        assert not late_dead.exists()
+        assert live_stage.exists()
+
+    def test_a_symlinked_context_is_read_through_on_the_fast_path(
+        self, workdir, drop_in_root, assess_repo, tmp_path
+    ):
+        """The fast path is read-only, so an eval workspace that links the checkout's
+        .context still reports the vendored tree instead of failing."""
+        url, first, second = assess_repo
+        checkout = tmp_path / "checkout"
+        self._vendor(checkout, first)
+        os.symlink(str(checkout / ".context"), str(workdir / ".context"))
+        # The sweep must not reach through the link into the checkout's .context.
+        dead_stage = checkout / ".context" / f"assess-rfe.stage.{self._dead_pid()}"
+        dead_stage.mkdir()
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert "already vendored" in result.stdout
+        assert dead_stage.exists()
+
+    def test_a_stale_marker_without_a_tree_is_not_a_mismatch(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A marker left without its tree (removed by hand, or by an update-deps that predates
+        the marker) names nothing offline and must not be reported as a vendored tree at the
+        wrong commit."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
+        self._add_marker(workdir, second)
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 1  # the rubric itself is gone
+        assert "unreachable offline" not in result.stderr
+        assert "Rubric file not found" in result.stderr
+
+    def test_an_unwritable_marker_warns(self, workdir, drop_in_root, assess_repo, tmp_path):
+        """The marker is the whole provenance record: a failed write must say so. A `mv`
+        shim puts a directory at the marker path right after the swap, so only the marker
+        write fails — for root too, which a permission-based failure would not stop."""
+        url, first, second = assess_repo
+        fakebin = tmp_path / "fakebin"
+        fakebin.mkdir()
+        mv = fakebin / "mv"
+        mv.write_text(
+            f'#!/bin/sh\n"{shutil.which("mv")}" "$@" || exit $?\n'
+            'case "$*" in *assess-rfe.stage.*) mkdir .context/assess-rfe.commit ;; esac\n'
+            "exit 0\n"
+        )
+        mv.chmod(0o755)
+        env = self._env(drop_in_root, url, first)
+        env["PATH"] = f"{fakebin}{os.pathsep}{env['PATH']}"
+        result = self._run(env)
+        assert result.returncode == 0, result.stderr
+        assert "could not record the vendored assess-rfe revision" in result.stderr
+        assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
 
     def test_long_hex_tag_that_is_not_its_targets_prefix_is_a_ref(
         self, workdir, drop_in_root, assess_repo
@@ -1070,29 +1321,24 @@ class TestRubricPin:
         subprocess.run(["git", "-C", repo, "tag", "deadbeef0", first], check=True)
         result = self._run(self._env(drop_in_root, url, second, ASSESS_RFE_REF="deadbeef0"))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert self._marker(workdir) == first
         assert f"assess-rfe at {first[:12]} (ASSESS_RFE_REF)" in result.stdout
 
     def test_short_hex_tag_that_is_its_targets_prefix_is_still_a_ref(
         self, workdir, drop_in_root, assess_repo
     ):
         """The length check alone: a 4-hex tag named after its target's first four characters
-        resolves to a commit that starts with it, so only `>= 7` keeps it a ref name. With the
-        checkout already at the target, dropping the length check would report the
-        "already checked out" shortcut instead of checking the ref out normally."""
+        resolves to a commit that starts with it, so only `>= 7` keeps it a ref name. A
+        short tag is never the full-SHA fast path either, so it is always fetched."""
         url, first, second = assess_repo
         repo = url[len("file://") :]
         tag = first[:4]
         subprocess.run(["git", "-C", repo, "tag", tag, first], check=True)
-        subprocess.run(["git", "clone", "-q", url, ".context/assess-rfe"], check=True)
-        subprocess.run(
-            ["git", "-C", ".context/assess-rfe", "checkout", "-q", "--detach", first], check=True
-        )
         result = self._run(self._env(drop_in_root, url, second, ASSESS_RFE_REF=tag))
         assert result.returncode == 0, result.stderr
-        assert "already checked out" not in result.stdout
+        assert "already vendored" not in result.stdout
         assert f"assess-rfe at {first[:12]} (ASSESS_RFE_REF)" in result.stdout
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert self._marker(workdir) == first
 
     def test_hex_named_tag_override_is_a_ref_not_a_sha(self, workdir, drop_in_root, assess_repo):
         """Review finding 2: `cafe` is all-hex but resolves to a commit that does not start
@@ -1102,46 +1348,8 @@ class TestRubricPin:
         subprocess.run(["git", "-C", repo, "tag", "cafe", first], check=True)
         result = self._run(self._env(drop_in_root, url, second, ASSESS_RFE_REF="cafe"))
         assert result.returncode == 0, result.stderr
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert self._marker(workdir) == first
         assert f"assess-rfe at {first[:12]} (ASSESS_RFE_REF)" in result.stdout
-
-    def test_worktree_with_a_git_file_is_pinned(self, workdir, drop_in_root, assess_repo):
-        """Review finding 3: a worktree's .git is a file; it is a git checkout all the same."""
-        url, first, second = assess_repo
-        repo = url[len("file://") :]
-        os.makedirs(".context")
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                repo,
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                str(workdir / ".context" / "assess-rfe"),
-                second,
-            ],
-            check=True,
-        )
-        assert (workdir / ".context" / "assess-rfe" / ".git").is_file()
-        try:
-            result = self._run(self._env(drop_in_root, url, first))
-            assert result.returncode == 0, result.stderr
-            assert "not a git checkout" not in result.stderr
-            assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
-        finally:
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    repo,
-                    "worktree",
-                    "remove",
-                    "--force",
-                    str(workdir / ".context" / "assess-rfe"),
-                ]
-            )
 
     def test_awk_fallback_pins_without_a_working_registry(self, workdir, tmp_path, assess_repo):
         """Review item 6: no working python3 (the first interactive run) — the type list and the
@@ -1175,16 +1383,17 @@ class TestRubricPin:
         assert (
             f"assess-rfe at {first[:12]} (types/rfe/type.yaml pipeline.rubric.ref)" in result.stdout
         )
-        assert self._git(workdir / ".context" / "assess-rfe", "rev-parse", "HEAD") == first
+        assert self._marker(workdir) == first
 
     def test_non_git_checkout_warns_and_continues(self, fake_checkout):
-        """A vendored copy (no .git) cannot be pinned; the script says so and keeps the
-        previous behaviour rather than failing an offline run."""
+        """A vendored copy (plain files, no marker) cannot be verified offline; the script
+        says so and keeps it rather than failing an offline run."""
         _add_rfe_assets(fake_checkout)
         _, stderr, rc = _run()
         assert rc == 0, stderr
-        assert "is not a git checkout; the rubric pin" in stderr
+        assert "WARN: assess-rfe fetch failed; using the existing .context/assess-rfe" in stderr
         assert "types/rfe/type.yaml pipeline.rubric.ref" in stderr
+        assert "not verified" in stderr
 
     def test_shipped_pins_match_the_fallback_parser(self):
         """The no-Python fallback (the awk programme in the script) must read the same repo and
@@ -1421,11 +1630,8 @@ class TestFamilyFallback:
         wd.mkdir()
         result = self._run(script, "--type", "brief", env=env, cwd=wd)
         assert result.returncode == 0, result.stderr
-        assert f"cloning assess-rfe from {url} (ASSESS_RFE_REPO)" in result.stdout
-        assert (
-            f"assess-rfe at {with_scorer[:12]} (ASSESS_RFE_REF, already checked out)"
-            in result.stdout
-        )
+        assert f"fetching assess-rfe from {url} (ASSESS_RFE_REPO)" in result.stdout
+        assert f"assess-rfe at {with_scorer[:12]} (ASSESS_RFE_REF)" in result.stdout
         assert os.path.isfile(wd / ".context" / "assess-rfe" / FAMILY_RUBRIC)
         assert os.path.isfile(wd / ".claude" / "agents" / "brief-scorer.md")
         assert os.path.islink(wd / "types")

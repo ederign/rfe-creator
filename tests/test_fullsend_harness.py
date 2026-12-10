@@ -336,3 +336,16 @@ class TestPreScriptRegistryFailure:
         assert "listed no types" in result.stderr
         assert "no types/ directory beside scripts/" in result.stderr
         assert "pre-script: complete" not in result.stdout
+
+    def test_an_optional_architecture_fetch_failure_does_not_abort(self, tmp_path):
+        """The architecture context is required: false: a transient GitHub failure keeps the
+        run going (the script may exit non-zero, the host pre-script must not)."""
+        checkout = self._checkout(tmp_path, with_types_dir=True)
+        shutil.copytree(REPO / "types" / "rfe", checkout / "types" / "rfe")
+        (checkout / "scripts" / "bootstrap.sh").write_text("#!/bin/sh\nexit 0\n")
+        fetch = checkout / "scripts" / "fetch-architecture-context.sh"
+        fetch.write_text('#!/bin/sh\necho "ERROR: could not fetch" >&2\nexit 1\n')
+        result = self._run(checkout)
+        assert result.returncode == 0, result.stderr
+        assert "WARN: architecture context unavailable" in result.stderr
+        assert "pre-script: complete" in result.stdout
