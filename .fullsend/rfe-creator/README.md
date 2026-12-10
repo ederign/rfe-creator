@@ -136,7 +136,7 @@ content. Run `openshell provider delete jira` before switching variants.
 Two warnings appear at agent start inside the sandbox and are inert:
 
 ```
-Ignoring 40 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.
+Ignoring 41 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.
 Ignoring 2 permissions.additionalDirectories entries from .claude/settings.json: this workspace has not been trusted.
 ```
 
