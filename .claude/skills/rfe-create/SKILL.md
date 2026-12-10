@@ -71,7 +71,16 @@ Read the type's creation guidance at `{CREATE_GUIDANCE_PATH}` — always, headle
 
 Read the template from `{TEMPLATE_PATH}`. If this type sizes its items (`SIZE_FIELD={SIZE_FIELD}` is true), internalize the **Size Guide** — you will use it to determine each {ENTITY}'s t-shirt size (allowed values: `{SIZE_ENUM}`).
 
-After receiving answers, generate {ENTITY_PLURAL} using that template — in headless mode, generate the {ENTITY} using that template directly from the input. Apply the guidance's writing rules: one item per distinct need, priority from the Jira values (default Normal unless the input clearly indicates urgency).
+After receiving answers, generate {ENTITY_PLURAL} using that template — in headless mode, generate the {ENTITY} using that template directly from the input. Apply the guidance's writing rules: one item per distinct need (but see the single-item contract below), priority from the Jira values (default Normal unless the input clearly indicates urgency).
+
+**Single-item contract when `--id` is given.** A pre-assigned ID means a batch or speedrun entry: the caller allocated exactly one ID, and its barrier, review and reports track exactly that ID.
+
+1. Write exactly ONE {ENTITY}, into the pre-assigned file. Never call `next_rfe_id.py`, never create a second task file, and never delete, move or `rm` any file under `artifacts/` (a deleted task file fails the whole run).
+2. Decide the shape of that one item with the guidance's **"Shaping the single item"** rule: a programme (several teams AND several quarters, or an Outcome it rolls up to) stays whole with its teams and time span visible; a secondary or separable deliverable the input itself marks as separable, secondary, later or longer-term goes into the item's Out of Scope as a named "recommended follow-on" line (one sentence carrying what the input says about it), so nothing the input asked for disappears and the core item stays one strategy feature.
+
+Without `--id` (an interactive create from scratch) the "one item per distinct need" rule applies as written.
+
+**Evidence and wording discipline.** Apply the guidance's evidence rules while drafting (they are the part of the item most often scored down): carry every concrete fact of evidence the input gives, add none it does not give, and mark each missing kind of evidence with a plain sentence plus a `[NEEDS: ...]` note.
 
 ## Step 4: Write Artifacts
 
@@ -108,6 +117,26 @@ If `--parent` was provided:
 python3 scripts/frontmatter.py set {TASKS_DIR}/<filename>.md parent_key=<parent_key>
 ```
 
+**Evidence check (run it, do not skip it).** For each item, first save the input you were given (the idea / objective text plus the clarifying context block, verbatim, nothing added) to `tmp/<id>-request.txt` with the Write tool, then run, as its own Bash call:
+
+```bash
+python3 .claude/skills/rfe-create/scripts/evidence_check.py --source tmp/<id>-request.txt --item {TASKS_DIR}/<filename>.md
+```
+
+(If that path does not exist, the same script is at `${CLAUDE_SKILL_DIR}/scripts/evidence_check.py`. Execute it; do not read it.) Exit 0 is clean. Exit 1 lists `NUMBER`, `TIMESCALE` and `PADDING` findings: for each one, delete or rephrase the claim in the task file, unless the input states the same fact in other words or the sentence states that the evidence is absent. A `WARNING GAP` line means the item has no evidence-gap marker: add the plain "not provided" sentence and `[NEEDS: ...]` note from the guidance unless the input really supplies complete evidence. Re-run once after editing; then move on (the findings are prompts for judgement, not verdicts — never delete a fact the input really gave). If the command is denied or fails, do the same comparison by reading the item against the input yourself.
+
+**HOW check (RFEs only; skip it for every other type).** After the evidence check, run as its own Bash call:
+
+```bash
+python3 .claude/skills/rfe-create/scripts/how_check.py --item {TASKS_DIR}/<filename>.md
+```
+
+(Same fallback path as above; execute it, do not read it.) Exit 0 is clean. Exit 1 lists mechanism terms (UI widgets, `<Kind> CR`, envFrom, SSE, session_id, CSV/JSON, CI jobs and pins, code identifiers, env vars, paths) found in Acceptance Criteria, Success Criteria or In Scope. For each one, decide:
+- Keep it when it names the product, project, API or standard the RFE integrates with or provides.
+- Otherwise, restate the line as the observable outcome for a named persona, and move the mechanism once to Open Questions as `Requester's suggestion for engineering to confirm: ...`.
+
+Never drop a requirement the input states; move only its mechanism. Re-run once after editing, then move on.
+
 If `INDEX_ENABLED={INDEX_ENABLED}` is true, rebuild the index after all files are written:
 
 ```bash
@@ -123,6 +152,8 @@ Tell the user they can:
 
 ## What NOT to Do
 
-Follow the guidance's own "What NOT to do" list for this type. In every type: do NOT use High/Medium/Low for priority (use the Jira values: Blocker, Critical, Major, Normal, Minor), and do NOT generate an intermediate document — go directly from the input to the items.
+Follow the guidance's own "What NOT to do" list for this type. In every type: do NOT use High/Medium/Low for priority (use the Jira values: Blocker, Critical, Major, Normal, Minor), and do NOT generate an intermediate document — go directly from the input to the items. With `--id`: do NOT allocate more IDs, write more than one task file, or delete any file.
+
+These rules exist to produce the item a reviewer and an independent judge score highest: faithful to the input, honest about its gaps, one item per pre-assigned ID. If, for a specific input, following one of them literally would clearly make the item worse by that standard, use your judgement — but never invent evidence and never delete task files.
 
 $ARGUMENTS

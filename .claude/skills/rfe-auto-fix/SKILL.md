@@ -1,6 +1,6 @@
 ---
 name: rfe-auto-fix
-description: "Review and fix batches of work items automatically. Works for every registered type: RFEs by default, Initiatives with --type initiative. Accepts explicit IDs or a JQL query. Reviews, auto-revises, and splits oversized items. Non-interactive."
+description: "Review and fix batches of work items automatically. Works for every registered type: RFEs by default, Initiatives with --type initiative. Accepts explicit IDs or a JQL query. Reviews, auto-revises, and splits oversized items. Non-interactive. Use when a batch of existing RFEs or Initiatives must be reviewed and fixed without manual steps."
 user-invocable: true
 allowed-tools: Bash, Agent
 ---
