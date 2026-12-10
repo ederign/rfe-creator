@@ -86,7 +86,8 @@ pre-script and post-script. It overrides only:
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1"`, so the eval's subagent model also wins over a
   launch that names one (rfe-review's `model: opus`); without it a run of another model
   family leaves those agents on Opus. Needs Claude Code >= 2.1.257 in the sandbox image
-  (fullsend 0.51.0 pins 2.1.306); an older one ignores the variable silently;
+  (the pinned digest reports 2.1.260, on linux/amd64 and linux/arm64 alike); an older one
+  ignores the variable silently;
 - `env.runner`: the three `JIRA_*` keys as literals (`JIRA_TOKEN: "eval-no-jira"`), so the
   host needs no Jira credentials;
 - the `jira` provider (`jira-provider-eval.yaml`, literal placeholder credential) and the
