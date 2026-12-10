@@ -414,6 +414,11 @@ field.
   - A `classification` finding names the phrase: reword it so each type's signals are its
     own, keep a phrase on one side only, and give every type with a `create` stage a block once
     one type has it.
+- [ ] **Set `org`** — the owning org's identifier (`^[a-z][a-z0-9-]{0,63}$`; `rhai` is Red Hat AI's),
+  on the type or on its family. The telemetry bundler records it as `usage.json` `org`
+  ("Owning org (`org`)" in [`types/README.md`](../types/README.md)).
+  - Fails, under the descriptor lint, with `ERROR <type>: org is required on concrete type
+    '<type>': ...` when neither the type nor its family declares it.
 - [ ] **No new literal key-prefix predicates** — `python3 scripts/lint_prefix_predicates.py`.
   - Passes with `OK: <n> file(s) scanned, <k> grandfathered occurrence(s) in <f> file(s) within
     baseline (prefixes: ...)`; the prefix list includes your type's prefixes as soon as it is
@@ -489,7 +494,7 @@ or CI run honours), the bare `JIRA_PROJECT` / `JIRA_ISSUE_TYPE` shorthand (appli
 the resolved type only — a `resolve`-CLI verdict: every writer refuses a shorthand-sourced binding
 with one `Error:` line, because the artifact layer does not read it), and the `bindings:` block of a
 workspace `rfe-creator.yaml` (read only from an explicit `--workspace-root`, honoured in interactive
-runs of the `resolve` CLI only, never by a writer). `python3
+runs of the `resolve` and `launch-vars` CLI only, never by a writer). `python3
 scripts/type_registry.py binding <type>` shows the effective value (env and descriptor; the
 shorthand and the workspace file are resolve-time sources; `overrides` and a re-rendered
 `local_id_pattern` are printed only when something is overridden, so the zero-override output is
@@ -499,6 +504,50 @@ does not start with `^` + the descriptor prefix. The full rule set, including th
 for headless and CI runs and the ownership check before a tracker write, is in
 [`types/README.md`](../types/README.md) "Deployment binding override" and "Effective binding in
 the writers".
+
+### The workspace file (the user path)
+
+A user who works on one project puts one file next to `artifacts/` in the working directory and
+runs every skill — `/rfe-create`, `/rfe-review`, `/rfe-submit` and the rest — without `--type` or
+`--project`:
+
+```yaml
+# rfe-creator.yaml
+default_type: initiative            # or a member name, once a family has a second member
+bindings:
+  rfe:
+    jira: { project: KONFLUX, issue_type: Feature Request }
+```
+
+Each generic skill's Step 0 passes `--workspace-root .` to `resolve` and to `launch-vars`. In an
+interactive run `default_type` is the `workspace default` rung — below every explicit signal,
+above the legacy `rfe` default — and the first line names it (`TYPE RESOLVED:
+initiative-rhaistrat (workspace default)`); an explicit `--type`, id, `--project`, `--parent` or
+JQL project wins without an error, a family name scopes the run exactly as `--type <family>`
+does, and a name no type is registered under is one `ERROR:` line before anything is written.
+`bindings` reach the writers through the launch block: `PROJECT=` renders the effective project and
+`BINDING_ENV=` the typed assignments (`RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX
+RFE_CREATOR_BINDING_RFE_ISSUE_TYPE='Feature Request'`), which an interactive skill writes before
+every `python3 scripts/` command after Step 0, so `submit.py` creates under `KONFLUX`. Exporting the
+same variables in your shell empties `BINDING_ENV`, keeps every command text literal (the allow
+rules match it) and reaches the agents a skill launches. The non-interactive `rfe-auto-fix`, and
+`rfe-speedrun`, which invokes it, never prefix a command: a non-empty `BINDING_ENV` stops them at
+Step 0 and names the assignments to export; the dispatcher's own launch blocks then render against
+an environment that covers the file, so their `BINDING_ENV` is empty.
+
+Headless and CI runs ignore the file, with one stderr line (`type_registry: headless/CI run —
+ignoring the workspace bindings file …`), and honour only the environment twins:
+`RFE_CREATOR_DEFAULT_TYPE` for the default type (read by the `resolve` CLI of Step 0; an entry
+script run without `--type` keeps the legacy default) and the `RFE_CREATOR_BINDING_<TYPE>_*`
+variables below for the project. Re-binding a
+member of a type family to another project through `bindings:` is the wrong tool for a second
+project of that family: add a member descriptor ("Adding a member of a family") and name it
+in `default_type`.
+
+```bash
+python3 scripts/type_registry.py resolve --workspace-root .                 # TYPE RESOLVED: initiative-rhaistrat (workspace default)
+python3 scripts/type_registry.py launch-vars rfe submit --workspace-root .  # PROJECT=KONFLUX, BINDING_ENV=RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX ...
+```
 
 ### Pointing a type at another project (how-to)
 
@@ -569,7 +618,9 @@ type of a run and prints `TYPE RESOLVED: <type> (<rung>[; binding override proje
 mapping `type:` (and its optional `project:`) > deterministic signals (artifact frontmatter `type:`,
 the artifact's directory, id grammar through `candidates()` over effective bindings — with the Jira
 key grammar as a provisional last rung — the parent key against `parent_key_pattern_effective`, the
-JQL's positive `project` clause) > the legacy `rfe` default. An unknown type, a `--type` disagreeing
+JQL's positive `project` clause) > the workspace default (`RFE_CREATOR_DEFAULT_TYPE`, else — in an
+interactive run — the `default_type:` of the `--workspace-root` `rfe-creator.yaml`; "The workspace
+file" above) > the legacy `rfe` default. An unknown type, a `--type` disagreeing
 with the batch `type:` (D1), a per-item `type` key (D2) and conflicting deterministic signals exit 1
 with an `ERROR:` line; an ambiguous run exits 3 (`TYPE AMBIGUOUS: rfe, initiative-rhaistrat - pass
 --type` interactively, an `ERROR:` line when headless; a type family named by `--type` whose member

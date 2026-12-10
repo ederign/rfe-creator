@@ -948,6 +948,8 @@ class TestHeadlessGate:
 
 # `copy` is stdlib: binding() deep-copies the identity block so callers never alias descriptor
 # data; `dataclasses` is stdlib: the Candidates / Resolution result objects (PR-3a).
+# shlex (stdlib): context_source_command's word quoting and BINDING_ENV's shell quoting
+# (AISDLC-947).
 ALLOWED_IMPORTS = {
     "argparse",
     "copy",
@@ -1049,6 +1051,14 @@ class TestCli:
         result = _cli("get", "rfe", "identity.local_prefix")
         assert result.returncode == 0
         assert result.stdout == "RFE-\n"
+
+    @pytest.mark.parametrize("name", ["rfe", MEMBER])
+    def test_get_org(self, name):
+        """The telemetry callers read the owning org this way (usage.json org); the member
+        inherits the family's."""
+        result = _cli("get", name, "org")
+        assert result.returncode == 0
+        assert result.stdout == "rhai\n"
 
     def test_get_null_prints_null(self):
         result = _cli("get", "initiative", "pipeline.rubric.export")
@@ -2441,6 +2451,7 @@ class TestResolve:
             "id grammar",
             "parent key",
             "jql project",
+            "workspace default",  # AISDLC-947: rfe-creator.yaml default_type / its env twin
             "legacy default",
         )
         assert type_registry.LEGACY_DEFAULT_TYPE == "rfe"
@@ -3298,9 +3309,9 @@ class TestLaunchVars:
         assert init["DIMENSION_ALIGNMENT_BLOCKING"] == "false"
         # AISDLC-851: the typed prose names the tracker project and the parent-key prefix through
         # the launch block instead of a project literal, so a type family's files serve every
-        # member. Both are descriptor values (never the binding overlay), like KEY_PREFIX;
-        # PARENT_KEY_PREFIX is the alignment condition's prefix family, empty like PARENT_FIELD
-        # for a type without the condition.
+        # member. PROJECT is the effective project (AISDLC-947) — the descriptor's here, as
+        # `_shipped()` has an empty env; PARENT_KEY_PREFIX stays the descriptor's, like
+        # KEY_PREFIX — the alignment condition's prefix family, empty like PARENT_FIELD.
         assert rfe["PROJECT"] == "RHAIRFE" and rfe["PARENT_KEY_PREFIX"] == ""
         assert init["PROJECT"] == "RHAISTRAT" and init["PARENT_KEY_PREFIX"] == "RHAISTRAT-"
         assert rfe["RUN_REPORT"] == "artifacts/auto-fix-runs/<timestamp>.yaml"

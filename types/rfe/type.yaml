@@ -11,6 +11,7 @@ schema_version: 1
 type: rfe
 display: { entity: RFE, entity_plural: RFEs }          # split_submit.py:115-116 entity_name/_plural; generate_review_pdf.py:25-26
 kind: work-item                                         # RESERVED (design §3.2); v1 constant, no consumer. inputs/produces omitted = []
+org: rhai                                               # owning org (Red Hat AI); the telemetry bundler writes it as usage.json org
 
 classification:                                         # design §6 (AISDLC-189): read by the create body (stage 1, AISDLC-190) and the review launcher (stage 2, AISDLC-191), neither shipped yet; gate 1 checks the block (validate_types.classification_messages + cross rule 7)
   summary: A product capability a customer or user needs — the WHAT and WHY of one business need, sized to land in a release

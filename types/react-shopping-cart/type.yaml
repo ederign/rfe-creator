@@ -8,6 +8,7 @@ schema_version: 1
 type: react-shopping-cart
 display: { entity: Shop RFE, entity_plural: Shop RFEs }
 kind: work-item
+org: fullsend          # owning org (the fullsend-ai demo, not Red Hat AI); the telemetry bundler writes it as usage.json org
 
 classification:
   summary: A change a store owner or merch team wants in the react-shopping-cart storefront — the WHAT and WHY of one shopper-facing need, small enough to ship as one pull request

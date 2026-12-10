@@ -9,7 +9,7 @@ Before generating the Initiative, ask clarifying questions to fill gaps. Ask 2-5
 1. **What is the objective?** What specific outcome will this initiative deliver? Be concrete — "improve performance" is too vague; "reduce model serving latency by 50% for batch inference" is specific.
 2. **What problem does this solve?** What's broken, missing, or insufficient today? Include evidence if available (customer escalations, metrics, competitive analysis).
 3. **What's the scope boundary?** What's explicitly in and out of scope? This prevents scope creep during execution.
-4. **Is there a parent Outcome?** Does this initiative roll up to an existing Outcome in {PROJECT}? If so, which one?
+4. **Is there a parent Outcome?** Does this initiative roll up to an existing `{PARENT_KEY_PREFIX}` Outcome? If so, which one?
 
 Do NOT ask about individual epics or task breakdowns. Those come after the initiative is approved.
 

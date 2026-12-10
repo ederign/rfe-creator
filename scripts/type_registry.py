@@ -10,6 +10,7 @@ Usage:
     python3 scripts/type_registry.py resolve [--type T] [--project KEY] [--parent KEY ...]
                                              [--jql QUERY] [--batch FILE] [--artifact PATH]
                                              [--headless] [--workspace-root DIR] [--json] [ID ...]
+    python3 scripts/type_registry.py launch-vars <type> <stage> [--headless] [--workspace-root DIR]
 
     Options: --root DIR (default: <repo>/types), --extra-roots A:B (default: env
     RFE_CREATOR_EXTRA_TYPES). Exit 0 on success, 1 on an unknown type / unreadable
@@ -108,6 +109,17 @@ idea against the ``classification`` digest and re-runs ``resolve --type`` (desig
 AISDLC-190); an id nobody owns stays a question to the user. The resolved
 line is ``TYPE RESOLVED: <type> (<rung>[; binding override project=...])``; the ``resolve``
 CLI always prints it (D3), entry scripts stay silent for the legacy default.
+
+Workspace default type (AISDLC-947): between every explicit signal and the legacy default sits
+the ``workspace default`` rung of the ``resolve`` CLI — ``RFE_CREATOR_DEFAULT_TYPE`` (honoured in
+every mode) or, in an interactive run, the ``default_type:`` of the workspace file
+(``TypeRegistry.workspace_default_type``); the entry scripts pass no default to ``resolve()``.
+Explicit signals win silently; a family name scopes the run as ``--type <family>`` does; an
+unknown name is an error before anything is written. The
+generic skills pass ``--workspace-root .`` to ``resolve`` and ``launch-vars``; ``launch-vars``
+then renders the effective ``PROJECT`` and ``BINDING_ENV`` — the typed
+``RFE_CREATOR_BINDING_<TYPE>_*`` assignments that carry the file's ``bindings:`` to the writers,
+which read the environment only (empty in a headless run, where the file is ignored).
 
 Type families (design §3.2.2)
 -----------------------------
@@ -216,6 +228,11 @@ BINDING_SOURCES = ("env", "shorthand", "workspace")
 # Workspace override file (design §3.2.1), read only from an explicit root — never the cwd.
 WORKSPACE_FILENAME = "rfe-creator.yaml"
 WORKSPACE_BINDINGS_KEY = "bindings"
+# The workspace default type (AISDLC-947): the file's ``default_type:`` (interactive runs only)
+# and its environment twin, the only default-type source a headless or CI run honours (protected
+# CI variables, the §3.2.1 g trust boundary). The ``workspace default`` rung reads it.
+WORKSPACE_DEFAULT_TYPE_KEY = "default_type"
+DEFAULT_TYPE_ENV = "RFE_CREATOR_DEFAULT_TYPE"
 # Q13: descriptors store dirs as "artifacts/<name>"; the bare form drops this component.
 ARTIFACTS_DIR = "artifacts"
 DIR_FORMS = ("artifacts", "bare")
@@ -234,6 +251,9 @@ PROVISIONAL_RUNG = "tracker_grammar"
 # ``resolve()`` rungs, strongest first (design §5; rung 4, the interactive picker, is not here).
 # The last rung is the grandfathered default: entry scripts print no resolve line for it (D3).
 LEGACY_DEFAULT_RUNG = "legacy default"
+# AISDLC-947: the workspace default type (``default_type:`` / RFE_CREATOR_DEFAULT_TYPE), between
+# every explicit signal and the legacy default.
+WORKSPACE_DEFAULT_RUNG = "workspace default"
 # D3, one line per run: a writer that spawns another writer for the type it already resolved
 # (submit.py -> split_submit.py per split parent) sets this in the child's environment and the
 # child skips its own ``TYPE RESOLVED`` line — the parent printed it.
@@ -251,6 +271,7 @@ RESOLVE_RUNGS = (
     "id grammar",
     "parent key",
     "jql project",
+    WORKSPACE_DEFAULT_RUNG,
     LEGACY_DEFAULT_RUNG,
 )
 # Design §5 rung 5: the grandfathered default when nothing else decides.
@@ -897,22 +918,7 @@ def load_workspace_bindings(root):
     Whether the mapping may be USED is decided by ``TypeRegistry.workspace_bindings`` (the
     §3.2.1 g trust boundary); this function only reads.
     """
-    if root is None:
-        return {}
-    path = Path(root).expanduser() / WORKSPACE_FILENAME
-    if not path.is_file():
-        return {}
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
-    except yaml.YAMLError as exc:
-        raise RegistryError(f"{path}: invalid YAML: {exc}") from exc
-    except OSError as exc:
-        raise RegistryError(f"{path}: {exc}") from exc
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise RegistryError(f"{path}: expected a mapping at the top level, got {_shape(data)}")
+    path, data = _read_workspace_file(root)
     bindings = data.get(WORKSPACE_BINDINGS_KEY)
     if bindings is None:
         return {}
@@ -944,6 +950,49 @@ def load_workspace_bindings(root):
                     )
             result[type_name][tracker] = dict(fields)
     return result
+
+
+def load_workspace_default_type(root):
+    """Return the ``default_type`` of ``<root>/rfe-creator.yaml`` (stripped), or ``None``.
+
+    A missing file, an empty file or a file without the key yields ``None``; a value that is
+    not a non-empty string raises ``RegistryError`` naming the path. Whether the name is a
+    registered type is ``resolve``'s check, and whether the value may be USED is decided by
+    ``TypeRegistry.workspace_default_type`` (the §3.2.1 g trust boundary): this only reads.
+    """
+    path, data = _read_workspace_file(root)
+    value = data.get(WORKSPACE_DEFAULT_TYPE_KEY)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise RegistryError(
+            f"{path}: {WORKSPACE_DEFAULT_TYPE_KEY}: expected a type name (a non-empty string), "
+            f"got {value!r}"
+        )
+    return value.strip()
+
+
+def _read_workspace_file(root):
+    """``(path, mapping)`` of ``<root>/rfe-creator.yaml``: ``(None, {})`` for a ``None`` root,
+    ``(path, {})`` for a missing or empty file; invalid YAML or a non-mapping top level raises
+    ``RegistryError`` naming the path. Unknown top-level keys are the readers' to ignore."""
+    if root is None:
+        return None, {}
+    path = Path(root).expanduser() / WORKSPACE_FILENAME
+    if not path.is_file():
+        return path, {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except yaml.YAMLError as exc:
+        raise RegistryError(f"{path}: invalid YAML: {exc}") from exc
+    except OSError as exc:
+        raise RegistryError(f"{path}: {exc}") from exc
+    if data is None:
+        return path, {}
+    if not isinstance(data, dict):
+        raise RegistryError(f"{path}: expected a mapping at the top level, got {_shape(data)}")
+    return path, data
 
 
 def _shape(value):
@@ -1019,6 +1068,9 @@ class TypeRegistry:
         # Directory whose rfe-creator.yaml may carry a bindings: block; None (the default)
         # reads no file at all — the cwd is never probed implicitly.
         self.workspace_root = Path(workspace_root).expanduser() if workspace_root else None
+        # The headless "ignoring the workspace file" stderr line is printed once per registry,
+        # however many of the file's keys (bindings:, default_type:) are read.
+        self._workspace_notice_printed = False
         # RFE_CREATOR_EXTRA_TYPES entries dropped by the headless/CI gate (design §3.5).
         self.ignored_extra_roots = []
         if extra_roots is None:
@@ -1274,13 +1326,60 @@ class TypeRegistry:
         if not is_headless(self.env, self.headless or bool(headless)):
             return mapping
         if mapping:
-            print(
-                f"type_registry: headless/CI run — ignoring the workspace bindings file "
-                f"{self.workspace_root / WORKSPACE_FILENAME} ({WORKSPACE_BINDINGS_KEY}: is "
-                f"honoured only in an interactive run; use {BINDING_ENV_PREFIX}* variables)",
-                file=sys.stderr,
-            )
+            self._headless_workspace_notice()
         return {}
+
+    def workspace_default_type(self, headless=None):
+        """``(name, origin)`` of the workspace default type this run may honour, or
+        ``(None, None)`` (AISDLC-947).
+
+        ``RFE_CREATOR_DEFAULT_TYPE`` in the registry's environment wins and is honoured in
+        every mode (the only source a headless or CI run honours). Otherwise the
+        ``default_type`` of ``<workspace_root>/rfe-creator.yaml`` (nothing without
+        ``workspace_root``) in an interactive run; a headless/CI run — the same predicate as
+        ``workspace_bindings`` — ignores it with the one stderr line. ``origin`` names the
+        source in ``resolve``'s messages. The name is returned as written: ``resolve`` checks it
+        (an unknown name is an error there, before anything is written). A malformed value
+        raises in both modes, as a malformed ``bindings:`` block does.
+        """
+        value = _env_value(self.env, DEFAULT_TYPE_ENV)
+        if value:
+            return value, DEFAULT_TYPE_ENV
+        if self.workspace_root is None:
+            return None, None
+        value = load_workspace_default_type(self.workspace_root)
+        if value is None:
+            return None, None
+        if is_headless(self.env, self.headless or bool(headless)):
+            self._headless_workspace_notice()
+            return None, None
+        return value, f"{self.workspace_root / WORKSPACE_FILENAME} {WORKSPACE_DEFAULT_TYPE_KEY}"
+
+    def _headless_workspace_notice(self):
+        """The one stderr line of a headless/CI run that ignores the workspace file, naming
+        every key it would have honoured (``bindings:``, ``default_type:``) and their
+        environment twins; printed once per registry."""
+        if self._workspace_notice_printed or self.workspace_root is None:
+            return
+        ignored, remedies = [], []
+        if load_workspace_bindings(self.workspace_root):
+            ignored.append(f"{WORKSPACE_BINDINGS_KEY}:")
+            remedies.append(f"{BINDING_ENV_PREFIX}* variables")
+        if load_workspace_default_type(self.workspace_root) is not None and not _env_value(
+            self.env, DEFAULT_TYPE_ENV
+        ):
+            ignored.append(f"{WORKSPACE_DEFAULT_TYPE_KEY}:")
+            remedies.append(DEFAULT_TYPE_ENV)
+        if not ignored:
+            return
+        self._workspace_notice_printed = True
+        verb = "is" if len(ignored) == 1 else "are"
+        print(
+            f"type_registry: headless/CI run — ignoring the workspace bindings file "
+            f"{self.workspace_root / WORKSPACE_FILENAME} ({' and '.join(ignored)} {verb} "
+            f"honoured only in an interactive run; use {' / '.join(remedies)})",
+            file=sys.stderr,
+        )
 
     # -- detection --------------------------------------------------------------------------
 
@@ -1681,6 +1780,8 @@ def resolve(
     headless=None,
     workspace=None,
     binding=True,
+    default_type=None,
+    default_origin=None,
 ):
     """Run the design §5 resolution ladder and return a ``Resolution``.
 
@@ -1724,7 +1825,8 @@ def resolve(
        directory name against every type's ``dirs`` is ``artifact dir`` AND its stem joins ``ids``
        (so a stem owned by another type is a conflict, not a silent directory win).
        Every id goes through ``candidates()``; a non-provisional match is ``id grammar``.
-       Every ``parent`` key — and, while a family scoped the run, every batch entry's
+       Every ``parent`` key — and, while a family scoped the run (or, softly, while a
+       multi-member workspace default family is all that scopes it), every batch entry's
        ``parent_key`` — is ``parent key``: the parent-bearing types (``batch.extra_fields``
        lists ``parent_key``, the batch validator's own gate; ``rfe`` is not one) whose
        ``parent_key_pattern_effective`` admits it, the alignment ``condition.prefix`` breaking
@@ -1751,8 +1853,19 @@ def resolve(
        remedies — ``--type <member>`` alone when a ``--project`` / ``project:`` key was given
        and left several members); interactive returns a ``Resolution`` with ``type_name
        None``, ``candidates`` filled and ``family`` set when a family scoped the run.
-    6. ``legacy default`` — no signal at all and no family scope -> ``rfe`` when registered,
-       else an error.
+    6. ``workspace default`` (AISDLC-947) — no signal at all and no family scope, and a
+       workspace default type: ``default_type`` (with ``default_origin``, the source named in
+       messages). Only the caller decides it: the ``resolve`` CLI passes
+       ``TypeRegistry.workspace_default_type()`` — ``RFE_CREATOR_DEFAULT_TYPE`` in every mode,
+       else the workspace file's ``default_type:`` in an interactive run — while the entry
+       scripts pass none (the skills hand them ``--type`` after Step 0), so their legacy
+       default is unchanged. A concrete type (or a single-member family's
+       member) resolves here; a family with two or more members is the scoped family nothing
+       decided of rung 5 (ambiguous over its members), exactly as ``--type <family>`` with no
+       signal. Every explicit signal above wins over it silently; the name is checked up front,
+       so an unknown one is a ``ResolveError`` (exit 1) whatever decides the run.
+    7. ``legacy default`` — no signal at all, no family scope and no workspace default ->
+       ``rfe`` when registered, else an error.
 
     The binding on the result is ``desc.binding(env, workspace, shorthand=True)`` — the bare
     ``JIRA_PROJECT`` / ``JIRA_ISSUE_TYPE`` shorthand applies to the resolved type only (and,
@@ -1865,6 +1978,11 @@ def resolve(
         chosen, family, scope = scoped(explicit_type, "--type")
         chosen_rung = "--type" if chosen is not None else None
     family_label = f"--type {explicit_given}" if family is not None else None
+
+    # the workspace default (AISDLC-947): checked now — an unknown name is an error whatever
+    # decides the run — and used only when nothing else does (below the deterministic signals)
+    default_where = default_origin or WORKSPACE_DEFAULT_RUNG
+    default_scope = scoped(default_type, default_where) if default_type else None
 
     # the --project value grammar: a usage error, before anything is read
     if project is not None and not _PROJECT_KEY_RE.match(project):
@@ -2014,36 +2132,68 @@ def resolve(
     bearing = [
         n for n in registered if "parent_key" in (descs[n].get("batch.extra_fields", None) or [])
     ]
-    parent_inputs = [(f"--parent {k}", k) for k in (parent or ())]
-    if family is not None:
-        parent_inputs += [(f"{batch} item {i} parent_key {k}", k) for i, k in batch_parents]
-    for label, parent_key in parent_inputs:
-        claim = []
-        for name in bearing:
-            pattern = descs[name].parent_key_pattern_effective(env, workspace)
-            if pattern and re.fullmatch(pattern, parent_key):
-                claim.append(name)
-        if len(claim) > 1:
-            # the alignment condition prefix as tie-break: an Outcome key beats another
-            # member's local split parent
-            prefixed = [
-                n
-                for n in claim
-                if any(parent_key.startswith(p) for p in descs[n].condition_prefixes("parent_key"))
-            ]
-            claim = prefixed or claim
-        if not claim:
-            if any(n not in bearing for n in scope):
-                # a non-bearing type (rfe) is still possible: no signal, the resolved type's
-                # task schema judges the value at write time as before
-                continue
-            raise ResolveError(
-                f"{label} matches no parent-key pattern of "
-                + ", ".join(
-                    f"{n} ({descs[n].parent_key_pattern_effective(env, workspace)})" for n in scope
+    # A workspace default naming a multi-member family (AISDLC-947) reads the batch entries'
+    # parent_key as `--type <family>` does — they pick the member — but softly and last: it is
+    # the lowest rung, so it runs after the ids, the artifact and the JQL project and only when
+    # none of them (nor --parent) decided anything, a key no member admits is no signal (never an
+    # error), and an explicit type, family or project key above it leaves the entries alone.
+    default_members = None
+    if family is None and chosen is None and default_scope is not None:
+        if default_scope[1] is not None:
+            default_members = default_scope[2]
+
+    def read_parent_keys(parent_inputs):
+        for label, parent_key, soft in parent_inputs:
+            claim = []
+            for name in bearing:
+                if soft and name not in default_members:
+                    continue
+                pattern = descs[name].parent_key_pattern_effective(env, workspace)
+                if pattern and re.fullmatch(pattern, parent_key):
+                    claim.append(name)
+            if len(claim) > 1:
+                # the alignment condition prefix as tie-break: an Outcome key beats another
+                # member's local split parent
+                prefixed = [
+                    n
+                    for n in claim
+                    if any(
+                        parent_key.startswith(p) for p in descs[n].condition_prefixes("parent_key")
+                    )
+                ]
+                claim = prefixed or claim
+            if not claim:
+                if soft or any(n not in bearing for n in parent_scope):
+                    # a non-bearing type (rfe) is still possible: no signal, the resolved type's
+                    # task schema judges the value at write time as before
+                    continue
+                raise ResolveError(
+                    f"{label} matches no parent-key pattern of "
+                    + ", ".join(
+                        f"{n} ({descs[n].parent_key_pattern_effective(env, workspace)})"
+                        for n in parent_scope
+                    )
                 )
-            )
-        take("parent key", label, claim)
+            take("parent key", label, claim)
+
+    # AISDLC-947: while nothing explicit chose, scoped or decided the run, the workspace default
+    # scopes the --parent pass as `--type <name>` would, so a parent no type of that scope admits
+    # is the same error instead of a value that only fails at write time; an id, an artifact,
+    # --project or a JQL project already given keeps winning silently.
+    parent_scope = scope
+    if (
+        chosen is None
+        and family is None
+        and not deterministic
+        and not provisional
+        and jql is None
+        and default_scope is not None
+    ):
+        parent_scope = default_scope[2]
+    parent_inputs = [(f"--parent {k}", k, False) for k in (parent or ())]
+    if family is not None:
+        parent_inputs += [(f"{batch} item {i} parent_key {k}", k, False) for i, k in batch_parents]
+    read_parent_keys(parent_inputs)
 
     # jql project (AISDLC-853): each comparable positive project value names the types bound to
     # it; issuetype clauses are not read (members of a family share the issue type, and
@@ -2062,6 +2212,9 @@ def resolve(
                     f"is bound to ({projects_text(scope)})"
                 )
             take("jql project", f"--jql project {value}", owners)
+
+    if default_members is not None and not deterministic:
+        read_parent_keys([(f"{batch} item {i} parent_key {k}", k, True) for i, k in batch_parents])
 
     if chosen is not None:
         conflicts = [(label, names) for _, label, names in deterministic if chosen not in names]
@@ -2122,6 +2275,14 @@ def resolve(
     elif family is not None:
         # a scoped family nothing decided: ambiguous over its members, never the legacy default
         ambiguous, labels, only_provisional = list(scope), [], False
+    elif default_scope is not None:
+        # the workspace default: a concrete type resolves; a family with several members is
+        # the scoped family nothing decided, exactly as `--type <family>` with no signal
+        d_chosen, d_family, d_members = default_scope
+        if d_chosen is not None:
+            return resolved(d_chosen, WORKSPACE_DEFAULT_RUNG, False)
+        family, family_label = d_family, f"{default_where}: {default_type}"
+        ambiguous, labels, only_provisional = list(d_members), [], False
     else:
         if LEGACY_DEFAULT_TYPE in registry:
             return resolved(LEGACY_DEFAULT_TYPE, LEGACY_DEFAULT_RUNG, False)
@@ -2321,6 +2482,7 @@ LAUNCH_KEYS = (
     "PARENT_FIELD",
     "PARENT_KEY_SET",
     "PROJECT",
+    "BINDING_ENV",
     "PARENT_KEY_PREFIX",
     "STATE_PREFIX",
     "POLL_PREFIX",
@@ -2401,8 +2563,9 @@ def dimension_key_collisions(names):
 
 # Interactive skills poll through a second prefix the descriptor does not carry (tmp/<type>-poll-).
 _POLL_FILE_PREFIX = "tmp/{type}-poll-"
-# The identity.<tracker> key that names the project a type writes to, per tracker — what the
-# PROJECT launch var renders (the descriptor value, like KEY_PREFIX; never the binding overlay).
+# The identity.<tracker> key that names the project a type writes to, per tracker — the field
+# the PROJECT launch var renders from the EFFECTIVE binding (AISDLC-947; KEY_PREFIX and
+# PARENT_KEY_PREFIX stay descriptor values).
 _TRACKER_PROJECT_KEY = {"jira": "project", "github": "repo"}
 _ASSESS_STAGING = "tmp/rfe-assess/single"
 
@@ -2450,7 +2613,40 @@ def context_source_command(cs):
     return shlex.join(["bash", cs["bootstrap"], *(cs.get("args", []) or [])])
 
 
-def launch_vars(desc, stage):
+def binding_env_assignments(desc, env=None, workspace=None):
+    """``[(variable, value)]``: the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` assignments that carry
+    the workspace file's overrides of ``desc`` to the writers (AISDLC-947), in ``project,
+    issue_type, local_prefix`` order — each field the ``workspace`` mapping overrides and the
+    environment — the typed variables, or the bare shorthand, which outranks the file
+    (default: the registry's environment) — does not, so a writer run
+    with them sees the binding ``desc.binding(env, workspace=workspace)`` reports. Empty
+    without a workspace mapping — always so in a headless run, where
+    ``TypeRegistry.workspace_bindings`` hands out ``{}``."""
+    if not workspace:
+        return []
+    from_file = desc._workspace_overrides(workspace)
+    if not from_file:
+        return []
+    if env is None:
+        env = desc._env if desc._env is not None else os.environ
+    # The bare JIRA_PROJECT / JIRA_ISSUE_TYPE shorthand is an environment source too: it
+    # outranks the file, so a field it covers is not re-emitted from the file — the writers
+    # then refuse the shorthand exactly as they do without the file.
+    from_env = {**desc._shorthand_overrides(env), **desc._env_overrides(env)}
+    return [
+        (binding_env_var(desc.name, name), from_file[name])
+        for name in BINDING_FIELD_ORDER
+        if name in from_file and name not in from_env
+    ]
+
+
+def render_binding_env(assignments):
+    """``VAR=value`` words, shell-quoted and space-joined (``''`` for none): the prefix a skill
+    puts before a ``python3 scripts/...`` command."""
+    return " ".join(f"{var}={shlex.quote(value)}" for var, value in assignments)
+
+
+def launch_vars(desc, stage, workspace=None, env=None):
     """The ``KEY=value`` block a launch directive carries for ``stage`` (design §8.3).
 
     Every typed literal a generic ``rfe-*`` body or a prompt skeleton needs — ids, dirs,
@@ -2460,7 +2656,15 @@ def launch_vars(desc, stage):
     and the parent-key prefix the typed prose names (``PROJECT`` / ``PARENT_KEY_PREFIX``) —
     rendered from the descriptor, so no body hand-writes a typed path (PR-5 plan D13) and no
     typed file of a type family names one member's project. Deterministic: same descriptor,
-    same lines, same order.
+    same lines, same order. The binding-derived exceptions (AISDLC-947): ``PROJECT`` is the
+    effective project — ``desc.binding(env, workspace=workspace)`` (``env`` defaults to the
+    registry's environment), the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` overlay plus the
+    ``workspace`` mapping when one is given (``TypeRegistry.workspace_bindings``, ``{}`` in a
+    headless run) — and ``BINDING_ENV`` the typed assignments that carry the workspace file's
+    overrides to the writers (``binding_env_assignments``; empty without a workspace mapping,
+    so in every headless run, and empty whenever the environment already covers every file
+    field — how the dispatcher renders a state's recorded bindings, since the skills that
+    reach it stop at Step 0 unless the environment covers them).
     Values are single-line; runtime placeholders (``{ID}``, ``{KEY}``) are left for the agent.
     ``stage`` must be one of the type's ``pipeline.stages``.
 
@@ -2500,6 +2704,7 @@ def launch_vars(desc, stage):
     comments = bool(desc.get("companions.comments", False))
     parent_prefixes = desc.condition_prefixes("parent_key")
     tracker = desc.get("identity.tracker", "") or ""
+    effective = desc.binding(env, workspace=workspace)
     report_prefix = desc.get("snapshot.report_prefix", "") or ""
     size = task_extra.get("size") if isinstance(task_extra, dict) else None
 
@@ -2553,16 +2758,18 @@ def launch_vars(desc, stage):
             if parent_prefixes
             else "",
         ),
-        # The tracker project the type writes to (the DESCRIPTOR value, like KEY_PREFIX: never the
-        # binding overlay) and the parent-key family its dimension conditions read — what the
-        # typed prose names instead of a project literal, so a type family's files serve every
-        # member (AISDLC-851).
+        # The tracker project the type writes to — the EFFECTIVE value the writers act on
+        # (AISDLC-947: the RFE_CREATOR_BINDING_<TYPE>_* overlay and, when given, the workspace
+        # file's bindings:; the descriptor's with nothing overridden) — and the parent-key family
+        # its dimension conditions read: what the typed prose names instead of a project
+        # literal, so a type family's files serve every member (AISDLC-851).
+        ("PROJECT", str(effective.get(_TRACKER_PROJECT_KEY.get(tracker, "project")) or "")),
+        # The typed variables that carry the workspace file's overrides to the writers (which
+        # read RFE_CREATOR_BINDING_<TYPE>_* only): empty unless an interactive run handed in a
+        # workspace mapping that overrides a field the environment does not.
         (
-            "PROJECT",
-            str(
-                desc.get(f"identity.{tracker}.{_TRACKER_PROJECT_KEY.get(tracker, 'project')}", "")
-                or ""
-            ),
+            "BINDING_ENV",
+            render_binding_env(binding_env_assignments(desc, env, workspace=workspace)),
         ),
         ("PARENT_KEY_PREFIX", " or ".join(parent_prefixes)),
         ("STATE_PREFIX", pipe.get("state_prefix", "") or ""),
@@ -2912,7 +3119,13 @@ def _cmd_get(reg, args):
 
 def _cmd_launch_vars(reg, args):
     desc = _resolve_cli_type(reg, args.type)
-    pairs = launch_vars(desc, args.stage)
+    # The workspace file feeds PROJECT / BINDING_ENV in an interactive run only; a headless run
+    # does not read it here at all (the resolve line of the same Step 0 already printed the one
+    # "ignoring" line, and BINDING_ENV must stay empty so every command keeps its literal text).
+    workspace = {}
+    if not is_headless(reg.env, reg.headless or getattr(args, "headless", False)):
+        workspace = reg.workspace_bindings()
+    pairs = launch_vars(desc, args.stage, workspace=workspace)
     if args.json:
         _emit(dict(pairs), True)
     else:
@@ -3131,6 +3344,7 @@ def _cmd_candidates(reg, args):
 
 def _cmd_resolve(reg, args):
     workspace = reg.workspace_bindings(headless=args.headless)
+    default_type, default_origin = reg.workspace_default_type(headless=args.headless)
     result = resolve(
         reg,
         explicit_type=args.type,
@@ -3142,6 +3356,8 @@ def _cmd_resolve(reg, args):
         ids=args.ids,
         headless=args.headless,
         workspace=workspace,
+        default_type=default_type,
+        default_origin=default_origin,
     )
     if args.json:
         _emit(result.as_dict(), True)
@@ -3214,6 +3430,19 @@ def _build_parser():
     )
     p_vars.add_argument("type")
     p_vars.add_argument("stage", help="one of the type's pipeline.stages")
+    p_vars.add_argument(
+        "--headless",
+        action="store_true",
+        help=f"treat the run as headless (also implied by {'/'.join(HEADLESS_MARKER_VARS)}): "
+        f"the {WORKSPACE_FILENAME} of --workspace-root is not read",
+    )
+    p_vars.add_argument(
+        "--workspace-root",
+        default=None,
+        metavar="DIR",
+        help=f"directory holding {WORKSPACE_FILENAME}: in an interactive run its bindings: give "
+        "PROJECT and BINDING_ENV (default: none; the cwd is never probed)",
+    )
     p_vars.set_defaults(func=_cmd_launch_vars)
 
     p_classification = sub.add_parser(

@@ -45,6 +45,11 @@ JIRA_USER="<user-of-the-token@example.com>"
 JIRA_TOKEN="<token>"
 ```
 
+A local JSON key file works, but with fullsend >= 0.57.0 an ordinary run refuses
+to mount it without `allow_durable: true` on the harness's `host_files` entry —
+prefer short-lived workload identity federation credentials (the run is then
+unaffected).
+
 Then run it with:
 
 ```bash

@@ -30,22 +30,24 @@ Parse `$ARGUMENTS` for:
 Forward to `resolve` `--type <t>`, `--project <KEY>` and `--headless` (each when given), the explicit IDs and, in JQL mode, the query itself as `--jql "<query>"` (as ONE shell argument, the text unchanged: double-quoted when the query holds no `"`, `$`, backtick or backslash — a single quote inside it is then literal, so a caller's double-quoted argument is copied as written — otherwise single-quoted, `--jql '<query>'`, with each single quote inside it written as `'\''`, which also keeps `$(...)` and backticks literal; the `snapshot_fetch.py fetch "<query>"` call below takes the query in the same form) — never `--data-dir`, `--limit`, `--batch-size`, `--announce-complete`, `--reprocess` or `--random`:
 
 ```bash
-python3 scripts/type_registry.py resolve [--type <t>] [--project <KEY>] [--headless] [--jql "<query>"] <IDs>
+python3 scripts/type_registry.py resolve --workspace-root . [--type <t>] [--project <KEY>] [--headless] [--jql "<query>"] <IDs>
 ```
 
-In JQL mode there are no ids to forward: run `python3 scripts/type_registry.py resolve [--type <t>] [--project <KEY>] [--headless] --jql "<query>"`, passing each flag only when the invocation supplied it. It prints one line, `TYPE RESOLVED: <type> (<how>)` — a positive `project =` / `project in (...)` clause of the query picks the member of a type family (`jql project`), and `snapshot_fetch.py` below still cross-checks the query against the resolved type's binding; with no `--type`, no project clause and no ids the run resolves to the legacy default (`rfe`). Exit 3 is an ambiguous type — ids from a project no type is bound to, or `--type` named a type family with several members and nothing named one — the line is `TYPE AMBIGUOUS: <a>, <b> - pass --type` on stdout, or `ERROR: ambiguous type for ...` on stderr under `--headless` or a CI marker: this skill never asks, so stop and report it — pass `--type <member>` (for a family, keeping its name and adding `--project <KEY>` decides it too). Any other non-zero exit is an error: stop. Then print the stage's launch block; every `{VAR}` in this skill is the value of that `VAR=` line:
+In JQL mode there are no ids to forward: run `python3 scripts/type_registry.py resolve --workspace-root . [--type <t>] [--project <KEY>] [--headless] --jql "<query>"`, passing each flag only when the invocation supplied it. It prints one line, `TYPE RESOLVED: <type> (<how>)` — a positive `project =` / `project in (...)` clause of the query picks the member of a type family (`jql project`), and `snapshot_fetch.py` below still cross-checks the query against the resolved type's binding; with no `--type`, no project clause and no ids the run resolves to the workspace default (`workspace default`, below) when one is set, else to the legacy default (`rfe`). Exit 3 is an ambiguous type — ids from a project no type is bound to, or `--type` named a type family with several members and nothing named one — the line is `TYPE AMBIGUOUS: <a>, <b> - pass --type` on stdout, or `ERROR: ambiguous type for ...` on stderr under `--headless` or a CI marker: this skill never asks, so stop and report it — pass `--type <member>` (for a family, keeping its name and adding `--project <KEY>` decides it too). Any other non-zero exit is an error: stop. Then print the stage's launch block; every `{VAR}` in this skill is the value of that `VAR=` line:
 
 ```bash
-python3 scripts/type_registry.py launch-vars <type> auto-fix
+python3 scripts/type_registry.py launch-vars <type> auto-fix --workspace-root . [--headless]
 ```
+
+**Workspace file.** `--workspace-root .` points both commands at `rfe-creator.yaml` in the working directory, if there is one. An interactive run honours it: its `default_type:` decides the type when no argument does (the line then reads `(workspace default)`; any explicit signal still wins), and its `bindings:` set the type's project (`PROJECT=`). A headless or CI run ignores the file, with one stderr line, and honours only `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables. This skill never prefixes a command, since a prefixed command matches no `Bash(python3 scripts/…)` allow rule and this skill never waits for an approval. When the block's `BINDING_ENV=` line is not empty, stop here — before the Init step below, so nothing is written — and report it: the workspace file binds a field the environment does not, so tell the user to export the `BINDING_ENV` assignments in the shell that starts the session (`export <the BINDING_ENV value>`; the value is already shell-quoted) and rerun. `--headless` is not a substitute: it ignores the whole file, so the run loses its `default_type:` and its project, and ids or a query from the bound project then fail. When it is empty, run every command exactly as written.
 
 ### 1. Init
 
 ```bash
-python3 scripts/pipeline_state.py init {TYPE_FLAG} [--batch-size N] [--headless] [--announce-complete]
+python3 scripts/pipeline_state.py init {TYPE_FLAG} --workspace-root . [--batch-size N] [--headless] [--announce-complete]
 ```
 
-Pass `--headless` only when the caller passed it.
+Pass `--headless` only when the caller passed it. `--workspace-root .` records the workspace file's `bindings:` in the pipeline state (an interactive run only), so the launch blocks the dispatcher prints for the delegated fetch, review and revise agents carry the same `PROJECT` as the one above, and an empty `BINDING_ENV` (a field the environment covers is never re-emitted from the file).
 
 ### 2. IDs
 

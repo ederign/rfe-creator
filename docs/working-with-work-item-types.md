@@ -70,7 +70,30 @@ order; the first signal present wins:
    other, none is taken first. An item file (not reachable from the skills, which take ids)
    names its type through its `type:` field, or failing that through the folder it sits in
    (`artifacts/rfe-tasks/` is RFE, `artifacts/initiatives/` is Initiative).
-4. **Nothing at all**: the run is an RFE run, the historical default. In a terminal,
+4. **The working directory's default.** An `rfe-creator.yaml` file next to `artifacts/` can
+   name the type every run started from that directory uses when nothing above decides, so a
+   user who works on one project never passes `--type` or `--project`:
+
+   ```yaml
+   default_type: initiative            # or a member's name, once a family has several
+   bindings:
+     rfe:
+       jira: { project: KONFLUX, issue_type: Feature Request }
+   ```
+
+   `default_type` picks the type (a family's name with several members then works as
+   `--type initiative` alone does); `bindings` points a type at another Jira project, and the
+   run's fetches and submissions follow it. Anything you pass still wins, without an error; a
+   `default_type` that names no registered type stops the run before anything is written. Only
+   a run in a terminal reads the file. A headless or CI run ignores it (one note on stderr says
+   so) and takes the same two settings from protected variables instead:
+   `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables.
+   The batch pipeline is the exception: `/rfe-auto-fix`, and `/rfe-speedrun`, which runs it,
+   never wait for a command approval, so in a terminal they take a `bindings:` entry only from
+   those same `RFE_CREATOR_BINDING_<TYPE>_*` variables, exported in the shell that starts the
+   session; with the file alone they stop at their first step and name the assignments to
+   export before starting the session.
+5. **Nothing at all**: the run is an RFE run, the historical default. In a terminal,
    `/rfe-create` then reads your idea against each type's description (the descriptor's
    `classification` block) before asking anything else: a clear match prints
    `Type: rfe — pass --type to override`, or `Type: initiative — pass --type to override` and
@@ -103,14 +126,16 @@ TYPE RESOLVED: initiative-rhaistrat (--type)
 TYPE RESOLVED: initiative-rhaistrat (id grammar)
 TYPE RESOLVED: initiative-rhaistrat (--project)
 TYPE RESOLVED: initiative-rhaistrat (jql project)
+TYPE RESOLVED: initiative-rhaistrat (workspace default)
 TYPE RESOLVED: rfe (legacy default)
 ```
 
 The words in parentheses name the rule: `--type`, `--project` (the project you named for a type
 family), `batch type`, `frontmatter type` (the file's `type:` field), `artifact dir` (the
 folder), `id grammar` (the id you passed), `parent key` (the `--parent` you passed or a batch
-entry's `parent_key`), `jql project` (the `project` clause of the batch query) or
-`legacy default` (nothing decided it, so RFE). Read this line first when a run surprises you.
+entry's `parent_key`), `jql project` (the `project` clause of the batch query),
+`workspace default` (the working directory's `rfe-creator.yaml` or `RFE_CREATOR_DEFAULT_TYPE`)
+or `legacy default` (nothing decided it, so RFE). Read this line first when a run surprises you.
 
 ### Conflicts are errors, not questions
 

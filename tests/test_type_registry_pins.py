@@ -2751,9 +2751,10 @@ class TestSkillLayer:
 
     def test_project_and_parent_key_prefix_launch_vars(self, ctx):
         # AISDLC-851: the typed prose names the tracker project and the parent-key prefix
-        # through the launch block (so a type family's files serve every member); both are
-        # descriptor projections — never the binding overlay, like KEY_PREFIX — and the
-        # second is empty, like PARENT_FIELD, for a type whose dimensions do not read parent_key.
+        # through the launch block (so a type family's files serve every member): PROJECT is
+        # the effective project (the descriptor's here, conftest strips RFE_CREATOR_BINDING_*),
+        # PARENT_KEY_PREFIX a descriptor projection like KEY_PREFIX, empty like PARENT_FIELD for
+        # a type whose dimensions do not read parent_key.
         block = dict(launch(ctx.t))
         pin("identity.jira.project", "launch block PROJECT", ctx.jira["project"], block["PROJECT"])
         pin(
@@ -2763,6 +2764,21 @@ class TestSkillLayer:
             block["PARENT_KEY_PREFIX"],
         )
         assert (block["PARENT_KEY_PREFIX"] == "") is ("alignment" not in ctx.dims)
+
+    def test_initiative_family_prose_names_the_outcome_by_parent_key_prefix(self):
+        # rows: none (#342) — PROJECT is the project the Initiative is filed in, while the
+        # Outcome parent is the key family the alignment condition reads (PARENT_KEY_PREFIX);
+        # the two differ for a member whose Outcomes live in another project, so no family
+        # line names the Outcome through {PROJECT}.
+        root = REPO_ROOT / "types" / "initiative"
+        offending = [
+            f"{path.relative_to(REPO_ROOT)}:{n}"
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if "{PROJECT}" in line and "Outcome" in line
+        ]
+        assert offending == [], offending
 
     def test_fetch_agent_companions(self, ctx):
         # rows: 226 — one Tier-1 fetch skeleton: step 1 is `fetch_issue.py {KEY} --fetch-all
@@ -3425,6 +3441,7 @@ class TestGrandfathered:
 
 EXTENSION_POINTS = [
     r"^type$",
+    r"^org$",  # usage.json org: equal in the shipped pair, a new provider sets its own
     r"^extends$",  # merged data keeps the leaf: a member names its family (AISDLC-851)
     r"^display\.",
     r"^classification\.",

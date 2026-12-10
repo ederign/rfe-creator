@@ -54,6 +54,11 @@
       "default": "work-item",
       "description": "RESERVED. Pipeline kind, selects the engine's phase table. v1's engine accepts only work-item (the review/split graph rfe and initiative share); strategy and decomposition are recorded for the sibling pipelines (strat-creator, epic-creator) so their descriptors need no migration. No consumer in rfe-creator."
     },
+    "org": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$",
+      "description": "The org that owns this type (e.g. rhai, Red Hat AI). The pipelines' telemetry bundler records it as usage.json org, so cost dashboards can split one org's types from another's. Optional in the schema (a family may leave it to its members); gate 1 (validate_types.org_messages) requires it on every concrete type after the family merge, and a member inherits its family's value. At most 64 characters, the telemetry bundler's own grammar (^[a-z][a-z0-9-]{0,63}$): a longer value would be recorded as null."
+    },
     "inputs": {
       "type": "array",
       "default": [],

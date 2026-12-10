@@ -362,8 +362,8 @@ class TestCreateBodyStageOne:
         # clear match: the notice, and the switch when the match is not the resolved type
         assert "print `Type: <t> — pass --type to override`" in paragraph
         assert (
-            "re-run `python3 scripts/type_registry.py resolve --type <t> [--project <KEY>] "
-            "[--parent <KEY>]`" in paragraph
+            "re-run `python3 scripts/type_registry.py resolve --workspace-root . --type <t> "
+            "[--project <KEY>] [--parent <KEY>]`" in paragraph
         )
         # ambiguous: one question, one option per type, built from the descriptors
         assert "ask once with AskUserQuestion, one option per listed type" in paragraph
@@ -407,9 +407,10 @@ class TestCreateBodyStageOne:
             line for line in CREATE_BODY.read_text().splitlines() if line.startswith(self.STAGE)
         )
         for rerun in (
-            "re-run `python3 scripts/type_registry.py resolve --type <t> [--project <KEY>] "
-            "[--parent <KEY>]` so the rest of the run uses it",
-            "re-run `resolve --type <chosen> [--project <KEY>] [--parent <KEY>]`",
+            "re-run `python3 scripts/type_registry.py resolve --workspace-root . --type <t> "
+            "[--project <KEY>] [--parent <KEY>]` so the rest of the run uses it",
+            "re-run `resolve --workspace-root . --type <chosen> [--project <KEY>] "
+            "[--parent <KEY>]`",
         ):
             assert rerun in paragraph, rerun
         assert (

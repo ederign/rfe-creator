@@ -89,8 +89,8 @@ RENAMED_SCRIPTS = {"scripts/bootstrap-assess-rfe.sh": "scripts/bootstrap.sh"}
 def commands(text, dims=()):
     """Every ``python3 scripts/…`` / ``bash scripts/…`` invocation — a code-block line
     (backslash continuations joined) or an inline backtick span — normalised: trailing comments
-    dropped; ``--type <t>`` and ``type=<t>`` folded (the generic surface adds the type
-    everywhere); ``{PLACEHOLDERS}`` and ``<slots>`` folded; the declared dimension names folded
+    dropped; ``--type <t>``, ``type=<t>`` and ``--workspace-root <dir>`` folded (the generic surface
+    adds them); ``{PLACEHOLDERS}`` and ``<slots>`` folded; the declared dimension names folded
     (the generic body templates them as ``<name>``)."""
     found, lines, i = [], text.splitlines(), 0
     while i < len(lines):
@@ -109,6 +109,9 @@ def commands(text, dims=()):
         cmd = re.sub(r"\s+#.*$", "", cmd)
         cmd = re.sub(r"\s--type\s+\S+", "", cmd)
         cmd = re.sub(r"\stype=\S+", "", cmd)
+        cmd = re.sub(
+            r"\s--workspace-root\s+\S+", "", cmd
+        )  # the generic surface adds it (AISDLC-947)
         for before, after in RENAMED_SCRIPTS.items():
             cmd = cmd.replace(before, after)
         cmd = re.sub(r"\{[A-Za-z_<>]+\}", "{}", cmd)
