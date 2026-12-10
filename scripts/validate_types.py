@@ -55,9 +55,9 @@ design-proposals/work-item-types-unified.md §3.3:
       every type's pattern first, so such an id would be routed to the other type);
       every descriptor with an external pipeline.rubric.repo names ONE repository
       (compared as the canonical owner/repo, whatever the spelling) and pins the
-      same pipeline.rubric.ref — the bootstrap keeps ONE checkout, cloned from the
-      descriptor's repo at that ref, so a second repository or a second pin
-      cannot be honoured
+      same pipeline.rubric.ref — the bootstrap vendors ONE rubric tree, fetched
+      from the descriptor's repo at that ref, so a second repository or a second
+      pin cannot be honoured
     * a binding the registry refuses to compute (a malformed identity block, an
       invalid or D13-inconsistent RFE_CREATOR_BINDING_* override) is a finding
       for that type, never a traceback
@@ -1521,19 +1521,19 @@ def cross_type_findings(registry, env):
                     [name_a, name_b],
                 )
 
-    # (6) ONE external rubric checkout: bootstrap.sh clones the
-    #     descriptor's pipeline.rubric.repo into ONE fixed dir, .context/assess-rfe,
-    #     and checks out ONE pipeline.rubric.ref. So (6a) every descriptor with an
+    # (6) ONE external rubric tree: bootstrap.sh fetches the descriptor's
+    #     pipeline.rubric.repo at ONE pipeline.rubric.ref and vendors it into ONE
+    #     fixed dir, .context/assess-rfe. So (6a) every descriptor with an
     #     external rubric must name the same repository — a second external repo
     #     would validate and then load the other repo's rubric at the shared path
-    #     (CWE-345); it needs bootstrap support (a checkout per repo) first — and
+    #     (CWE-345); it needs bootstrap support (a fetch per repo) first — and
     #     (6b) descriptors sharing that repo must pin the same commit. Repositories
     #     are compared by canonical identity (canonical_rubric_repo), so
     #     `fullsend-ai/assess-rfe`, `https://github.com/fullsend-ai/assess-rfe`
     #     and `...assess-rfe.git` are one repo, and only the canonical key is ever
     #     printed (a URL's userinfo is dropped from it). Only well-formed refs take
     #     part in 6b (a malformed one is already a per-type finding); the D3
-    #     embedded rubric (repo: self) has no checkout and is outside both.
+    #     embedded rubric (repo: self) has no fetch and is outside both.
     repos_by_key = {}
     refs_by_repo = {}
     for name, desc in descs.items():
@@ -1563,7 +1563,7 @@ def cross_type_findings(registry, env):
         detail = "; ".join(f"{ref} ({_fmt_types(names)})" for ref, names in sorted(by_ref.items()))
         cross(
             f"pipeline.rubric.ref differs across the types sharing rubric repo {repo!r}: "
-            f"{detail} — bootstrap.sh keeps one checkout per repo and can honour "
+            f"{detail} — bootstrap.sh vendors one rubric tree per repo and can honour "
             "one pin",
             [n for names in by_ref.values() for n in names],
         )

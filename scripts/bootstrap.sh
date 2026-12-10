@@ -390,10 +390,17 @@ fi
 # upload (#334), so no Git checkout may live under the working directory. Each run fetches
 # the rubric repository into a private temporary directory outside the tree, copies the
 # pinned revision out as plain files, and deletes the temporary directory on exit: there is
-# no persistent cache and no reuse between runs. What the workspace keeps is the files in
+# no persistent cache outside the workspace; a tree already vendored at a full-SHA pin is
+# reused without the network. What the workspace keeps is the files in
 # .context/assess-rfe and the revision beside them in .context/assess-rfe.commit, which the
 # run report reads as provenance (AISDLC-193).
 MARKER="$CONTEXT_DIR.commit"
+
+# An inherited repository location would send every git command below (the temporary
+# repository's init, remote, fetch and checkout, the legacy checkout's HEAD read) to the
+# caller's repository instead, silently rewriting it. The closing note_excludes then finds
+# the working directory's own repository from the cwd, which is the one it records into.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 
 pin_is_full_commit() {
   # Only a full 40-hex pin can be trusted from the marker alone: an abbreviated SHA, a
@@ -447,7 +454,8 @@ fi
 
 # Fast path, no network: a full-SHA pin already vendored is exactly what the marker says.
 # Abbreviated SHAs, branches and tags always fetch (a hex-named tag must never match here).
-if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ] \
+# A nested .git that survived an offline strip forces the fetch-and-replace path instead.
+if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ] && [ ! -e "$CONTEXT_DIR/.git" ] \
   && [ "$(read_marker)" = "$ASSESS_REF" ]; then
   # Sweep here too: a run killed mid-export leaves its stage behind while the old marker
   # still matches the pin, so this fast path is the one the next run takes. Not through a
@@ -457,7 +465,12 @@ if pin_is_full_commit "$ASSESS_REF" && [ -d "$CONTEXT_DIR" ] \
 else
   if [ -n "$CONTEXT_IS_SYMLINK" ]; then
     LINKED_CHECKOUT="$(cd .context 2>/dev/null && dirname "$(pwd -P)")" || LINKED_CHECKOUT="the checkout .context links to"
-    echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it. Run 'bash scripts/bootstrap.sh --type $PIPELINE_TYPE' in $LINKED_CHECKOUT, then retry" >&2
+    if pin_is_full_commit "$ASSESS_REF"; then
+      echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it. Run 'bash scripts/bootstrap.sh --type $PIPELINE_TYPE' in $LINKED_CHECKOUT, then retry" >&2
+    else
+      # Only a full SHA can take the fast path, so re-bootstrapping the checkout cannot help.
+      echo "ERROR: .context is a symlink and $ASSESS_REF ($REF_SOURCE) is a branch, tag or abbreviated pin, which cannot be served through a linked .context. Set ASSESS_RFE_REF to the full commit in $LINKED_CHECKOUT/.context/assess-rfe.commit, or run from $LINKED_CHECKOUT" >&2
+    fi
     exit 1
   fi
   remove_stale_stages "$CONTEXT_DIR"
@@ -475,12 +488,15 @@ else
   # A shallow fetch serves a branch, tag or full SHA (GitHub serves reachable commits by
   # name) into FETCH_HEAD; an abbreviated SHA, or a server that refuses a SHA want, needs
   # the full fetch, after which the ref resolves locally. Neither is the network's failure.
-  if git -C "$TMP/src" fetch --quiet --depth 1 origin "$ASSESS_REF"; then
+  # --quiet does not silence a refused want's `fatal:` line, so git's errors are kept and
+  # shown only when the full fetch fails too.
+  if git -C "$TMP/src" fetch --quiet --depth 1 origin "$ASSESS_REF" 2>"$TMP/fetch.err"; then
     TARGET="FETCH_HEAD"
-  elif git -C "$TMP/src" fetch --quiet origin; then
+  elif git -C "$TMP/src" fetch --quiet origin 2>>"$TMP/fetch.err"; then
     TARGET="$ASSESS_REF"
   else
     FETCH_FAILED=1
+    cat -- "$TMP/fetch.err" >&2
   fi
   if [ -z "$FETCH_FAILED" ]; then
     if ! CHECKOUT_ERR="$(git -C "$TMP/src" checkout --quiet --detach "$TARGET" 2>&1 >/dev/null)"; then

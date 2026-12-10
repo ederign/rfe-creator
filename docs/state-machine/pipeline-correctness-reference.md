@@ -239,7 +239,7 @@ The three `rfe-creator-feasibility-*` labels are mutually exclusive: at most one
 | `ASSESS_VALIDATE_SCORER_AGENT` | For the requested type, rfe included: validate `.claude/agents/<pipeline.scorer_agent>.md` was installed (`rfe-scorer.md`, `initiative-scorer.md`) | `bootstrap.sh` |
 | `ASSESS_EXPORT_RUBRIC` | Export rubric to `artifacts/rfe-rubric.md`. Failure silently swallowed (`2>/dev/null \|\| true`); pipeline proceeds without rubric export. | `bootstrap.sh` |
 | `ASSESS_BOOTSTRAP_DONE` | Bootstrap complete | `bootstrap.sh` |
-| `ASSESS_BOOTSTRAP_FAILED` | Exit 3: the working directory carries a `scripts/` or `types/` that is not the plugin's (layout refusal), or the link could not be made. Exit 2: no pin readable, or a usage error (`--type` without a value, an unknown argument or type). Exit 1: a positive pin mismatch — HEAD readable, not the pin, and the fetch/checkout to it failed (git's stderr is printed) — or a checkout that landed elsewhere; or the required rubric / scorer agent missing after the checkout | `bootstrap.sh:128,189-212,216-229,247-252` |
+| `ASSESS_BOOTSTRAP_FAILED` | Exit 3: the working directory carries a `scripts/` or `types/` that is not the plugin's (layout refusal), or the link could not be made. Exit 2: no pin readable, or a usage error (`--type` without a value, an unknown argument or type). Exit 1: `.context` is a symlink and the pin is not already vendored (the message names the checkout to re-bootstrap; every eval case workspace links `.context`); the temporary directory or repository could not be prepared; the fetched repository could not be checked out at the pin, HEAD could not be read, or HEAD does not start with a commit pin; the archive, staging or swap into `.context/assess-rfe` failed; offline, the marker names a full-SHA commit other than the full-SHA pin; or the required rubric / scorer agent is missing after the vendoring | `bootstrap.sh` |
 | `ASSESS_PREP` | Clean stale files + copy task file to `/tmp/rfe-assess/single/` | `prep_assess.py` |
 | `ASSESS_AGENT_EXEC` | Agent reads rubric + data, writes result | `rfe-review/SKILL.md` Step 2 |
 | `ASSESS_POLL` | Adaptive polling (60/30/15s intervals) | `check_review_progress.py` |
@@ -1045,9 +1045,13 @@ etc.) are not required in dry-run mode (`submit.py:153-156`).
 
 ### 5.10 Architecture Context Fetch Fallback Behavior
 
-`fetch-architecture-context.sh` first sweeps stale stages and strips any nested
-`.git` from an existing `.context/architecture-context` (a legacy sparse clone),
-so no failure below leaves Git metadata for the upload to reject. It then exits 1
+`fetch-architecture-context.sh` refuses to refresh through a symlinked
+`.context` (nothing is deleted; an eval workspace that links the checkout's
+`.context` keeps whatever that checkout holds, with a warning naming the checkout
+to refresh, and exits 1 when it holds no tree). Otherwise it first sweeps stale
+stages and strips any nested `.git` from an existing
+`.context/architecture-context` (a legacy sparse clone), so no failure below
+leaves Git metadata for the upload to reject. It then exits 1
 if the GitHub API version-detection call fails, with no fallback to a cached
 version. The clone goes into a per-run temporary directory outside the working
 tree and its sparse paths are copied into `.context/architecture-context` through

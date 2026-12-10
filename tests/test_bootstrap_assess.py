@@ -1047,6 +1047,22 @@ class TestRubricPin:
         assert not (workdir / ".context" / "assess-rfe.commit").is_symlink()
         assert self._marker(workdir) == first
 
+    def test_an_online_marker_write_replaces_a_symlink_instead_of_following_it(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """The online twin: the path every run takes unlinks the marker before the swap, so
+        a link planted at the marker path never redirects the write outside the workspace."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
+        outside = workdir.parent / "outside.txt"
+        outside.write_text("keep\n")
+        os.symlink(str(outside), str(workdir / ".context" / "assess-rfe.commit"))
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert outside.read_text() == "keep\n"
+        assert not (workdir / ".context" / "assess-rfe.commit").is_symlink()
+        assert self._marker(workdir) == first
+
     def test_an_offline_run_never_reads_the_enclosing_repositorys_head(
         self, workdir, drop_in_root, assess_repo
     ):
@@ -1093,6 +1109,86 @@ class TestRubricPin:
         assert f"in {workdir.parent.resolve()}, then retry" in result.stderr
         assert (outside / "keep.md").read_text() == "keep\n"
         assert not (outside / "assess-rfe").exists()
+
+    def test_a_symlinked_context_with_a_branch_pin_names_the_full_sha_remedy(
+        self, workdir, drop_in_root, assess_repo, tmp_path
+    ):
+        """Only a full SHA takes the fast path, so re-bootstrapping the checkout cannot help a
+        branch pin through a link: the message says to pin the full commit instead."""
+        url, first, second = assess_repo
+        checkout = tmp_path / "checkout"
+        self._vendor(checkout, first)
+        os.symlink(str(checkout / ".context"), str(workdir / ".context"))
+        result = self._run(self._env(drop_in_root, url, first, ASSESS_RFE_REF="main"))
+        assert result.returncode == 1
+        assert "branch, tag or abbreviated pin" in result.stderr
+        assert f"{checkout.resolve()}/.context/assess-rfe.commit" in result.stderr
+        assert "then retry" not in result.stderr
+
+    @pytest.mark.parametrize("with_work_tree", [False, True])
+    def test_an_inherited_git_dir_never_reaches_the_callers_repository(
+        self, workdir, drop_in_root, assess_repo, tmp_path, with_work_tree
+    ):
+        """An exported GIT_DIR (and GIT_WORK_TREE) must not redirect the temporary
+        repository's init, remote, fetch and checkout into the caller's repository."""
+        url, first, second = assess_repo
+        caller = tmp_path / "caller"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(caller)], check=True)
+        (caller / "tracked.txt").write_text("mine\n")
+        subprocess.run(["git", "-C", str(caller), "add", "-A"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(caller),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "caller",
+            ],
+            check=True,
+        )
+        head = self._git(caller, "rev-parse", "HEAD")
+        extra = {"GIT_DIR": str(caller / ".git")}
+        if with_work_tree:
+            extra["GIT_WORK_TREE"] = str(caller)
+        result = self._run(self._env(drop_in_root, url, first, **extra))
+        assert result.returncode == 0, result.stderr
+        assert self._marker(workdir) == first
+        assert self._git(caller, "rev-parse", "HEAD") == head
+        assert self._git(caller, "symbolic-ref", "HEAD") == "refs/heads/main"
+        assert self._git(caller, "remote") == ""
+        assert not (caller / ".git" / "shallow").exists()
+        assert self._git(caller, "status", "--porcelain") == ""
+        assert (caller / "tracked.txt").read_text() == "mine\n"
+
+    def test_a_nested_git_in_the_vendored_tree_forces_a_refetch(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """A .git that survived an offline strip must not let the fast path keep it."""
+        url, first, second = assess_repo
+        self._vendor(workdir, first)
+        (workdir / ".context" / "assess-rfe" / ".git").mkdir()
+        result = self._run(self._env(drop_in_root, url, first))
+        assert result.returncode == 0, result.stderr
+        assert "already vendored" not in result.stdout
+        assert self._checkout_heads(workdir) == []
+        assert self._marker(workdir) == first
+
+    def test_a_successful_fallback_fetch_prints_no_git_errors(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """An abbreviated pin needs the full fetch; the refused shallow want's `fatal:` line
+        is noise on a run that succeeded."""
+        url, first, second = assess_repo
+        result = self._run(self._env(drop_in_root, url, first[:12]))
+        assert result.returncode == 0, result.stderr
+        assert "fatal:" not in result.stderr
+        assert self._marker(workdir) == first
 
     def test_a_failed_export_keeps_the_previous_tree(
         self, workdir, drop_in_root, assess_repo, tmp_path
@@ -1170,16 +1266,20 @@ class TestRubricPin:
         checkout = tmp_path / "checkout"
         self._vendor(checkout, first)
         os.symlink(str(checkout / ".context"), str(workdir / ".context"))
+        # The sweep must not reach through the link into the checkout's .context.
+        dead_stage = checkout / ".context" / f"assess-rfe.stage.{self._dead_pid()}"
+        dead_stage.mkdir()
         result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
         assert result.returncode == 0, result.stderr
         assert "already vendored" in result.stdout
-        assert (checkout / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
+        assert dead_stage.exists()
 
     def test_a_stale_marker_without_a_tree_is_not_a_mismatch(
         self, workdir, drop_in_root, assess_repo
     ):
-        """update-deps removes the tree but not the marker; offline, that marker names
-        nothing and must not be reported as a vendored tree at the wrong commit."""
+        """A marker left without its tree (removed by hand, or by an update-deps that predates
+        the marker) names nothing offline and must not be reported as a vendored tree at the
+        wrong commit."""
         url, first, second = assess_repo
         os.makedirs(workdir / ".context")
         self._add_marker(workdir, second)

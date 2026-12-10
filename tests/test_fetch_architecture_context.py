@@ -198,11 +198,13 @@ class TestArchitectureContext:
         assert "could not copy architecture" in result.stderr
         assert _tree(existing) == before
 
-    def test_a_symlinked_context_is_refused(self, tmp_path):
+    def test_a_symlinked_context_without_a_tree_is_refused(self, tmp_path):
+        """Nothing is created through a link; the error names the checkout to refresh."""
         wd = tmp_path / "wd"
         wd.mkdir()
-        outside = tmp_path / "outside"
-        outside.mkdir()
+        checkout = tmp_path / "checkout"
+        outside = checkout / ".context"
+        outside.mkdir(parents=True)
         (outside / "keep.md").write_text("keep\n")
         os.symlink(str(outside), str(wd / ".context"))
         fakebin = _fakebin(tmp_path)
@@ -211,9 +213,61 @@ class TestArchitectureContext:
         result = _run(wd, fakebin)
 
         assert result.returncode == 1
-        assert ".context is a symlink" in result.stderr
+        assert f"ERROR: .context links {checkout.resolve()}/.context" in result.stderr
+        assert f"in {checkout.resolve()}" in result.stderr
         assert (outside / "keep.md").read_text() == "keep\n"
         assert not (outside / "architecture-context").exists()
+
+    def test_a_symlinked_context_keeps_the_checkouts_tree(self, tmp_path):
+        """Every local eval case workspace links the checkout's .context: its tree is kept as
+        it is (no refresh, no sweep, no strip through the link) with a warning naming the
+        version and the checkout to refresh, and the run continues."""
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        checkout = tmp_path / "checkout"
+        linked = checkout / ".context"
+        tree = linked / "architecture-context"
+        _write(str(tree / "LATEST_VERSION"), "rhoai-3.3\n")
+        _write(str(tree / "architecture" / "rhoai-3.3" / "PLATFORM.md"), "# kept\n")
+        dead_stage = linked / f"architecture-context.stage.{_dead_pid()}"
+        dead_stage.mkdir()
+        before = _tree(tree)
+        os.symlink(str(linked), str(wd / ".context"))
+        fakebin = _fakebin(tmp_path)
+        _good_clone(fakebin)
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 0, result.stderr
+        assert "keeping its architecture context (rhoai-3.3)" in result.stderr
+        assert f"in {checkout.resolve()}" in result.stderr
+        assert _tree(tree) == before
+        assert dead_stage.exists()
+
+    def test_an_inherited_git_dir_is_cleared_before_any_git_command(self, tmp_path):
+        """An exported GIT_DIR/GIT_WORK_TREE would send sparse-checkout and the rest to the
+        caller's repository."""
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = _fakebin(tmp_path)
+        seen = tmp_path / "git-env.log"
+        _shim(
+            fakebin,
+            "git",
+            f'echo "${{GIT_DIR:-}}|${{GIT_WORK_TREE:-}}" >> "{seen}"\n'
+            'if [ "$1" = "clone" ]; then\n'
+            "  for dest; do :; done\n"
+            f'  mkdir -p "$dest/architecture/{LATEST}"\n'
+            "fi\n"
+            "exit 0\n",
+        )
+
+        result = _run(
+            wd, fakebin, GIT_DIR=str(tmp_path / "caller.git"), GIT_WORK_TREE=str(tmp_path)
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert set(seen.read_text().split()) == {"|"}
 
     def test_a_stale_stage_is_swept_and_a_live_ones_is_kept(self, tmp_path):
         wd = tmp_path / "wd"
@@ -253,6 +307,10 @@ class TestArchitectureContext:
         wd.mkdir()
         dead_stage = wd / ".context" / f"architecture-context.stage.{_dead_pid()}"
         dead_stage.mkdir(parents=True)
+        # The first run after the upgrade: a legacy sparse clone, then a GitHub API hiccup.
+        existing = wd / CONTEXT
+        _write(str(existing / "architecture" / LATEST / "PLATFORM.md"), "# kept\n")
+        _write(str(existing / ".git" / "HEAD"), "ref: refs/heads/main\n")
         fakebin = _fakebin(tmp_path)
         _shim(fakebin, "curl", "printf '[]'\n")
         _good_clone(fakebin)
@@ -262,6 +320,8 @@ class TestArchitectureContext:
         assert result.returncode == 1
         assert "Could not detect latest architecture version" in result.stdout
         assert not dead_stage.exists()
+        assert list(existing.rglob(".git")) == []
+        assert _tree(existing) == {os.path.join("architecture", LATEST, "PLATFORM.md"): b"# kept\n"}
 
     def test_a_failed_refresh_strips_a_legacy_clones_git_and_keeps_its_files(self, tmp_path):
         """A legacy sparse clone's .git must not survive a failed refresh into the upload."""

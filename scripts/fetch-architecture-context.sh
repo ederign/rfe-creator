@@ -27,12 +27,24 @@ remove_stale_stages() {
   done
 }
 
-# A symlinked .context would send the recursive replace through it, so refuse one before
-# anything is deleted.
+# A symlinked .context (every local eval case workspace links the checkout's) would send the
+# recursive replace through it, so nothing is deleted or refreshed through one: a tree the
+# checkout already holds is kept with a warning, and a missing one is an error. Either way
+# the message names the checkout to refresh.
 if [ -L ".context" ]; then
-  echo "ERROR: .context is a symlink; refusing to replace the vendored tree through it" >&2
+  LINKED_CHECKOUT="$(cd .context 2>/dev/null && dirname "$(pwd -P)")" || LINKED_CHECKOUT="the checkout .context links to"
+  REFRESH="Refresh it with 'bash scripts/fetch-architecture-context.sh' in $LINKED_CHECKOUT"
+  if KEPT_VERSION="$(cat "$CONTEXT_DIR/LATEST_VERSION" 2>/dev/null)" && [ -n "$KEPT_VERSION" ]; then
+    echo "WARN: .context links $LINKED_CHECKOUT/.context; keeping its architecture context ($KEPT_VERSION). $REFRESH" >&2
+    exit 0
+  fi
+  echo "ERROR: .context links $LINKED_CHECKOUT/.context, which holds no architecture context. $REFRESH" >&2
   exit 1
 fi
+
+# An inherited repository location would send the clone's sparse-checkout and every other
+# git command below to the caller's repository instead.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 
 # Sweep before the version lookup and the fetch: a run killed mid-export leaves its stage
 # behind, and the next run may fail (or be refused) before reaching the staging step below.
