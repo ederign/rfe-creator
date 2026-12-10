@@ -226,9 +226,6 @@ def _binding_header(entry_type, env=None):
 PROVENANCE_RUBRIC_KEYS = ("repo", "ref", "path", "source", "commit")
 # Mirror of bootstrap.sh CONTEXT_DIR: where the bootstrap vendors the assess-rfe checkout.
 ASSESS_CONTEXT_DIR = ".context/assess-rfe"
-# bootstrap.sh copies plain files (no .git) into CONTEXT_DIR and records the commit it came
-# from in the sibling ".context/assess-rfe.commit" (issue #334).
-RUBRIC_COMMIT_MARKER = "assess-rfe.commit"
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 # The bootstrap's ad-hoc overrides of the descriptor's rubric pin (bootstrap.sh REPO_SOURCE /
 # REF_SOURCE): when either is set, the run scored against something other than the pin.
@@ -379,13 +376,14 @@ def _materialized_commit(root):
 
     The bootstrap fetches the rubric repository into a per-run temporary directory outside
     the workspace and copies plain files into ``.context/assess-rfe`` (issue #334), writing
-    the revision beside it as ``.context/assess-rfe.commit``. Absent or malformed -> None.
+    the revision beside it as ``.context/assess-rfe.commit`` (bootstrap.sh
+    ``MARKER="$CONTEXT_DIR.commit"``). Absent or malformed -> None.
     """
     try:
         tree = Path(root)
         if not tree.is_dir():
             return None
-        value = (tree.parent / RUBRIC_COMMIT_MARKER).read_text(encoding="utf-8").strip()
+        value = tree.with_name(f"{tree.name}.commit").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return None
     return value if _SHA_RE.fullmatch(value) else None

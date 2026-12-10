@@ -2036,7 +2036,7 @@ class TestProvenanceHeader:
         tree = tmp_path / ".context" / "assess-rfe"
         tree.mkdir(parents=True)
         head = "a" * 40
-        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text(head + "\n")
+        (tree.parent / "assess-rfe.commit").write_text(head + "\n")
         monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
         rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
         assert rubric["commit"] == head
@@ -2049,16 +2049,28 @@ class TestProvenanceHeader:
         self._one_rfe(art_dir)
         tree = tmp_path / ".context" / "assess-rfe"
         head = self._git_repo(tree)
-        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text("a" * 40 + "\n")
+        (tree.parent / "assess-rfe.commit").write_text("a" * 40 + "\n")
         monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
         rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
         assert rubric["commit"] == head
+
+    def test_the_marker_name_follows_the_tree_name(self, art_dir, tmp_path, monkeypatch):
+        """bootstrap.sh names the marker "$CONTEXT_DIR.commit"; the report derives it the
+        same way rather than assuming the tree is called assess-rfe."""
+        self._one_rfe(art_dir)
+        tree = tmp_path / ".context" / "other-rubric"
+        tree.mkdir(parents=True)
+        (tree.parent / "assess-rfe.commit").write_text("a" * 40 + "\n")
+        (tree.parent / "other-rubric.commit").write_text("b" * 40 + "\n")
+        monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
+        rubric = build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]
+        assert rubric["commit"] == "b" * 40
 
     def test_a_malformed_commit_marker_is_ignored(self, art_dir, tmp_path, monkeypatch):
         self._one_rfe(art_dir)
         tree = tmp_path / ".context" / "assess-rfe"
         tree.mkdir(parents=True)
-        (tree.parent / generate_run_report.RUBRIC_COMMIT_MARKER).write_text("not-a-sha\n")
+        (tree.parent / "assess-rfe.commit").write_text("not-a-sha\n")
         monkeypatch.setattr(generate_run_report, "ASSESS_CONTEXT_DIR", str(tree))
         assert (
             build_report(["RHAIRFE-1234"], "2026-08-18T09:00:00Z")["provenance"]["rubric"]["commit"]

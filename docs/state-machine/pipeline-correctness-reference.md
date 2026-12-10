@@ -1045,13 +1045,15 @@ etc.) are not required in dry-run mode (`submit.py:153-156`).
 
 ### 5.10 Architecture Context Fetch Fallback Behavior
 
-`fetch-architecture-context.sh` exits 1 if the GitHub API version-detection
-call fails, with no fallback to a cached version. The clone then goes into a
-per-run temporary directory outside the working tree and its sparse paths are
-copied into `.context/architecture-context` through a staging sibling; a failed
-clone, sparse checkout or export exits 1 without touching an existing tree, so
-the previous version stays in place. There is no `git pull` and no persistent
-checkout. The `RFE_SKIP_BOOTSTRAP` env var guard, the review SKILL.md Step 1.5
+`fetch-architecture-context.sh` first sweeps stale stages and strips any nested
+`.git` from an existing `.context/architecture-context` (a legacy sparse clone),
+so no failure below leaves Git metadata for the upload to reject. It then exits 1
+if the GitHub API version-detection call fails, with no fallback to a cached
+version. The clone goes into a per-run temporary directory outside the working
+tree and its sparse paths are copied into `.context/architecture-context` through
+a staging sibling; a failed clone, sparse checkout or export exits 1 and leaves the
+existing tree's files in place, so the previous version stays usable. There is no
+`git pull` and no persistent checkout. The `RFE_SKIP_BOOTSTRAP` env var guard, the review SKILL.md Step 1.5
 ("If architecture fetch fails, proceed without it") and the host pre-script
 (which treats this required: false dependency as non-fatal) all keep a fetch
 failure from aborting a run.

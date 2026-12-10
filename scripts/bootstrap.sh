@@ -407,8 +407,7 @@ read_marker() {
   [ -f "$MARKER" ] || return 0
   local value
   value="$(cat "$MARKER" 2>/dev/null)" || return 0
-  case "$value" in '' | *[!0-9a-f]*) return 0 ;; esac
-  [ "${#value}" -eq 40 ] || return 0
+  pin_is_full_commit "$value" || return 0
   printf '%s\n' "$value"
 }
 
@@ -538,7 +537,8 @@ else
         KEPT="$(git -C "$CONTEXT_DIR" rev-parse HEAD 2>/dev/null)" || KEPT=""
       fi
       find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
-      [ -z "$KEPT" ] || printf '%s\n' "$KEPT" > "$MARKER"
+      # Unlink first, as the success path does, so the write never follows a link there.
+      [ -z "$KEPT" ] || { rm -f -- "$MARKER"; printf '%s\n' "$KEPT" > "$MARKER"; }
     fi
     # A full-SHA pin that the vendored tree demonstrably does not satisfy is the positive
     # mismatch main refused; an unknown provenance (no tree, no marker) stays a warning.

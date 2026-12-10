@@ -1027,6 +1027,26 @@ class TestRubricPin:
         assert self._marker(workdir) == first
         assert (workdir / ".context" / "assess-rfe" / RFE_RUBRIC).is_file()
 
+    def test_an_offline_marker_write_replaces_a_symlink_instead_of_following_it(
+        self, workdir, drop_in_root, assess_repo
+    ):
+        """As on the success path, the offline marker is unlinked before it is written, so a
+        link planted at the marker path never redirects the write outside the workspace."""
+        url, first, second = assess_repo
+        os.makedirs(workdir / ".context")
+        subprocess.run(["git", "clone", "-q", url, ".context/assess-rfe"], check=True)
+        subprocess.run(
+            ["git", "-C", ".context/assess-rfe", "checkout", "-q", "--detach", first], check=True
+        )
+        outside = workdir.parent / "outside.txt"
+        outside.write_text("keep\n")
+        os.symlink(str(outside), str(workdir / ".context" / "assess-rfe.commit"))
+        result = self._run(self._env(drop_in_root, OFFLINE_REPO, first))
+        assert result.returncode == 0, result.stderr
+        assert outside.read_text() == "keep\n"
+        assert not (workdir / ".context" / "assess-rfe.commit").is_symlink()
+        assert self._marker(workdir) == first
+
     def test_an_offline_run_never_reads_the_enclosing_repositorys_head(
         self, workdir, drop_in_root, assess_repo
     ):
