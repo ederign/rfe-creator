@@ -2628,12 +2628,14 @@ def launch_vars(desc, stage, workspace=None, env=None):
     rendered from the descriptor, so no body hand-writes a typed path (PR-5 plan D13) and no
     typed file of a type family names one member's project. Deterministic: same descriptor,
     same lines, same order. The binding-derived exceptions (AISDLC-947): ``PROJECT`` is the
-    effective project — ``desc.binding(workspace=workspace)``, the typed
-    ``RFE_CREATOR_BINDING_<TYPE>_*`` overlay plus the ``workspace`` mapping when one is given
-    (``TypeRegistry.workspace_bindings``, ``{}`` in a headless run) — and ``BINDING_ENV`` the
-    typed assignments that carry the workspace file's overrides to the writers
-    (``binding_env_assignments``; empty without a workspace mapping, so in every headless run
-    and every dispatcher launch).
+    effective project — ``desc.binding(env, workspace=workspace)`` (``env`` defaults to the
+    registry's environment), the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` overlay plus the
+    ``workspace`` mapping when one is given (``TypeRegistry.workspace_bindings``, ``{}`` in a
+    headless run) — and ``BINDING_ENV`` the typed assignments that carry the workspace file's
+    overrides to the writers (``binding_env_assignments``; empty without a workspace mapping,
+    so in every headless run, and empty whenever the environment already covers every file
+    field — how the dispatcher renders a state's recorded bindings, since the skills that
+    reach it stop at Step 0 unless the environment covers them).
     Values are single-line; runtime placeholders (``{ID}``, ``{KEY}``) are left for the agent.
     ``stage`` must be one of the type's ``pipeline.stages``.
 

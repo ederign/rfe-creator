@@ -215,7 +215,6 @@ class TestInit:
 
         state = self._init_with_workspace(tmp_dir, monkeypatch)
         for exported in ("ACME", "KONFLUX"):
-            monkeypatch.setattr(ps, "_LAUNCH_BLOCKS", {})
             monkeypatch.setattr(
                 ps,
                 "_TYPES",

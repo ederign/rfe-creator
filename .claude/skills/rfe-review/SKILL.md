@@ -115,6 +115,7 @@ python3 scripts/prep_assess.py <ID>
 
 ```
 Read the file at <DIMENSION_<NAME>_PROMPT> and follow all instructions in it. The {ENTITY} ID to review is: <ID>
+When the launch block's `BINDING_ENV=` line is not empty, write its value and a space before every `python3 scripts/` command that file names; when it is empty, run every command exactly as written.
 ```
 
 `DIMENSION_<NAME>_CONDITION` says when to launch it: `always` — for every ID; `<field> startswith <prefix>` — launch only when that task frontmatter field (`python3 scripts/frontmatter.py read {TASKS_DIR}/<ID>.md`) starts with the prefix; `context_exists <path>` — only when that path exists in the working directory. Otherwise skip the dimension for this ID; the review rules say what to record for one not assessed.

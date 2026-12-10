@@ -287,10 +287,11 @@ def _launch_block(state):
     ptype = state.get("type", "rfe")
     workspace = state.get("workspace_bindings")
     if workspace and not type_registry.is_headless(_TYPES.env, state.get("headless", False)):
-        # Render against the dispatcher's real environment: the auto-fix skill never runs a
-        # command under a BINDING_ENV prefix (it stops instead and asks for exported variables),
-        # so the environment holds only genuine overrides. They outrank the file, so a field
-        # they cover is neither rendered from the file nor re-emitted in BINDING_ENV.
+        # Render against the dispatcher's real environment: neither rfe-auto-fix nor the
+        # speedrun that invokes it ever runs a command under a BINDING_ENV prefix (both stop at
+        # Step 0 instead and ask for exported variables), so the environment holds only genuine
+        # overrides. They outrank the file, so a field they cover is neither rendered from the
+        # file nor re-emitted in BINDING_ENV.
         return type_registry.launch_vars(_TYPES.get(ptype), "auto-fix", workspace=workspace)
     if ptype not in _LAUNCH_BLOCKS:
         _LAUNCH_BLOCKS[ptype] = type_registry.launch_vars(_TYPES.get(ptype), "auto-fix")

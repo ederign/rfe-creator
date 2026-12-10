@@ -517,10 +517,13 @@ JQL project wins without an error, a family name scopes the run exactly as `--ty
 does, and a name no type is registered under is one `ERROR:` line before anything is written.
 `bindings` reach the writers through the launch block: `PROJECT=` renders the effective project and
 `BINDING_ENV=` the typed assignments (`RFE_CREATOR_BINDING_RFE_PROJECT=KONFLUX
-RFE_CREATOR_BINDING_RFE_ISSUE_TYPE='Feature Request'`), which the skill writes before every
-`python3 scripts/` command after Step 0, so `submit.py` creates under `KONFLUX`. Exporting the
+RFE_CREATOR_BINDING_RFE_ISSUE_TYPE='Feature Request'`), which an interactive skill writes before
+every `python3 scripts/` command after Step 0, so `submit.py` creates under `KONFLUX`. Exporting the
 same variables in your shell empties `BINDING_ENV`, keeps every command text literal (the allow
-rules match it) and reaches the agents a skill launches.
+rules match it) and reaches the agents a skill launches. The non-interactive `rfe-auto-fix`, and
+`rfe-speedrun`, which invokes it, never prefix a command: a non-empty `BINDING_ENV` stops them at
+Step 0 and names the assignments to export; the dispatcher's own launch blocks then render against
+an environment that covers the file, so their `BINDING_ENV` is empty.
 
 Headless and CI runs ignore the file, with one stderr line (`type_registry: headless/CI run —
 ignoring the workspace bindings file …`), and honour only the environment twins:

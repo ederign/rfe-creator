@@ -87,6 +87,11 @@ order; the first signal present wins:
    a run in a terminal reads the file. A headless or CI run ignores it (one note on stderr says
    so) and takes the same two settings from protected variables instead:
    `RFE_CREATOR_DEFAULT_TYPE` and the `RFE_CREATOR_BINDING_<TYPE>_*` variables.
+   The batch pipeline is the exception: `/rfe-auto-fix`, and `/rfe-speedrun`, which runs it,
+   never wait for a command approval, so in a terminal they take a `bindings:` entry only from
+   those same `RFE_CREATOR_BINDING_<TYPE>_*` variables, exported in the shell that starts the
+   session; with the file alone they stop at their first step and name the assignments to
+   export before starting the session.
 5. **Nothing at all**: the run is an RFE run, the historical default. In a terminal,
    `/rfe-create` then reads your idea against each type's description (the descriptor's
    `classification` block) before asking anything else: a clear match prints

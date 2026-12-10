@@ -5,8 +5,10 @@ interactive run (AISDLC-947).
 explicit signal, above the legacy ``rfe`` default — with ``RFE_CREATOR_DEFAULT_TYPE`` as its
 environment twin, the only source a headless or CI run honours. ``bindings:`` reach the writers
 through the launch block: ``launch-vars --workspace-root`` renders the effective ``PROJECT`` and
-``BINDING_ENV``, the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` assignments a skill writes before
-its script commands. Every generic skill's Step 0 passes ``--workspace-root .`` to both.
+``BINDING_ENV``, the typed ``RFE_CREATOR_BINDING_<TYPE>_*`` assignments a prefixing skill writes
+before its script commands (``rfe-auto-fix`` and ``rfe-speedrun`` stop on a non-empty block
+instead and ask for them exported). Every generic skill's Step 0 passes ``--workspace-root .``
+to both.
 """
 
 import os
@@ -35,6 +37,17 @@ SCRIPT = "scripts/type_registry.py"
 MEMBER = "initiative-rhaistrat"
 FAMILY = "initiative"
 GENERIC_SKILLS = ("create", "review", "split", "submit", "speedrun", "auto-fix")
+
+# The skills that never prefix a command: a prefixed command text matches no
+# `Bash(python3 scripts/…)` allow rule, and these skills never wait for an approval, so a
+# non-empty BINDING_ENV stops them at Step 0 with the exported-variables remedy instead —
+# before their first write, named here.
+STOPS_ON_BINDING_ENV = {
+    "auto-fix": "python3 scripts/pipeline_state.py init",
+    "speedrun": "python3 scripts/state.py clean",
+}
+PREFIX_RULE = "write its value and a space before every `python3 scripts/` command"
+STOP_RULE = "never prefixes a command"
 
 # The file of the issue: an Initiative by default, RFEs written to KONFLUX.
 WORKSPACE_YAML = (
@@ -619,6 +632,15 @@ def test_every_step_zero_passes_the_workspace_root(stage):
     ]
     assert "`BINDING_ENV=` line is not empty" in body
     assert "run every command exactly as written" in body
+    if stage in STOPS_ON_BINDING_ENV:
+        # never a prefix: the stop rule, its remedy before the first write, no `--headless` way
+        # around it, and no copy of the prefixing sentence
+        assert STOP_RULE in body and PREFIX_RULE not in body, stage
+        assert "export the `BINDING_ENV` assignments" in body, stage
+        assert body.index("stop here") < body.index(STOPS_ON_BINDING_ENV[stage]), stage
+        assert "or pass `--headless`" not in body, stage
+    else:
+        assert PREFIX_RULE in body and STOP_RULE not in body, stage
     if stage == "create":
         # the idea classification runs on `legacy default` only: the file chose the type
         assert "A `workspace default` line is not the legacy default" in body
@@ -635,6 +657,23 @@ def test_every_delegated_agent_prompt_applies_the_binding_prefix(prompt):
     assert "`BINDING_ENV=` line is not empty" in body
     assert "before every `python3 scripts/` command" in body
     assert "run every command exactly as written" in body
+
+
+@pytest.mark.parametrize(
+    "skill, read_line",
+    [
+        ("split", "Read {SPLIT_RULES_PATH} and follow all instructions exactly."),
+        ("review", "Read the file at <DIMENSION_<NAME>_PROMPT>"),
+    ],
+)
+def test_every_launch_template_of_a_typed_prompt_hands_over_the_binding_rule(skill, read_line):
+    """The split agents and the dimension agents run the type's own files, which carry no
+    workspace-binding paragraph: the launch template that names the file hands them the rule."""
+    body = (REPO_ROOT / ".claude" / "skills" / f"rfe-{skill}" / "SKILL.md").read_text()
+    start = body.index(read_line)
+    rule = body.index("before every `python3 scripts/` command that file names", start)
+    assert rule - start < 400, skill
+    assert "run every command exactly as written" in body[rule : rule + 200], skill
 
 
 def test_an_entry_script_ignores_the_environment_twin(tmp_path):

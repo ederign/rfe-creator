@@ -71,6 +71,7 @@ The split agent prompt is the type's own file, `{SPLIT_RULES_PATH}` (from the la
 Substitute: {ID}=<ID>, {TASK_FILE}={TASKS_DIR}/<ID>.md, {REVIEW_FILE}={REVIEWS_DIR}/<ID>-review.md
 
 Read {SPLIT_RULES_PATH} and follow all instructions exactly.
+When the launch block's `BINDING_ENV=` line is not empty, write its value and a space before every `python3 scripts/` command that file names; when it is empty, run every command exactly as written.
 ```
 
 Launch all split agents in parallel.

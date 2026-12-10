@@ -482,8 +482,8 @@ without criteria, remote-children skip checks, sibling `Blocks` links, attachmen
    command by hand. Exporting the same `RFE_CREATOR_BINDING_<TYPE>_*` variables in the shell
    that starts the session empties `BINDING_ENV` (an environment-covered field is not
    re-emitted), keeps every command literal and reaches the agents a skill launches. The
-   non-interactive `rfe-auto-fix` never prefixes a command: on a non-empty `BINDING_ENV` it stops
-   and asks for the exported variables. Unknown
+   non-interactive `rfe-auto-fix`, and `rfe-speedrun`, which invokes it, never prefix a command: on
+   a non-empty `BINDING_ENV` they stop at Step 0 and ask for the exported variables. Unknown
    top-level keys are ignored. Re-binding a family member to another project here
    is the wrong tool for a second project of that family: that is a member descriptor, which the
    file then names in `default_type`.
@@ -654,7 +654,9 @@ headless or CI run protected CI variables — and refuse the bare `JIRA_PROJECT`
 shorthand (step 2); the workspace `rfe-creator.yaml` is a `resolve`-CLI source only (honoured in
 an interactive run of the CLI, ignored in a headless one), never read by a writer — an
 interactive skill hands its overrides on as the typed variables of the launch block's
-`BINDING_ENV` (empty in a headless run). With no
+`BINDING_ENV` (empty in a headless run; the non-interactive `rfe-auto-fix`, and `rfe-speedrun`,
+which invokes it, hand nothing on: on a non-empty `BINDING_ENV` they stop at Step 0 and ask for
+the variables exported). With no
 override set every effective value equals
 the descriptor value: the same dry-run plan, the same tracker calls, the same files — held by
 the emulator suites' unchanged goldens and `tests/test_schemas_golden.py`; the overridden-project
