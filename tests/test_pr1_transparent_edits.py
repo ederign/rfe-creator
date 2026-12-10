@@ -1083,6 +1083,28 @@ class TestEvalWorkflow:
         if not ok:
             assert "::error::" in result.stdout
 
+    @pytest.mark.parametrize(
+        "model,effort,warns",
+        [
+            ("", "xhigh", True),
+            ("", "high", False),
+            ("claude-opus-4-6", "xhigh", False),
+            ("claude-opus-5-5", "xhigh", False),
+        ],
+    )
+    def test_xhigh_without_an_explicit_model_warns(self, model, effort, warns):
+        """A blank model defers to the eval config, which this workflow does not read, so
+        xhigh cannot be checked against the effective model — Claude Code runs it as high
+        on Opus 4.6 and Sonnet 4.6. Warn (a PR may change the config) but never fail."""
+        result = subprocess.run(
+            ["bash", "-c", self._model_effort_check_script()],
+            env={**os.environ, "EVAL_MODEL": model, "EVAL_EFFORT": effort},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
+        assert ("::warning::" in result.stdout) is warns, result.stdout
+
 
 class TestDocs:
     @pytest.mark.parametrize("doc", ["AGENTS.md", "CLAUDE.md", "README.md"])

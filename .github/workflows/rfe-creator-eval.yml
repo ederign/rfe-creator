@@ -117,6 +117,13 @@ jobs:
       # Vertex snapshot claude-opus-4-5@20251101): an alias (opus) resolves inside the sandbox to
       # whatever the pinned Claude Code maps it to, which the PR comment cannot
       # show, and the CI job has no OpenRouter route or key.
+      #
+      # xhigh is checked for syntax only: the effective model is the eval
+      # config's when the model input is blank, and rfe-creator-eval resolves it
+      # (a PR may change the config, so pinning the check to today's default
+      # would be wrong). Claude Code falls back to the highest level at or below
+      # the one requested, so xhigh runs as high on Opus 4.6 and Sonnet 4.6: warn
+      # rather than fail, and say when the effort cannot be honoured.
       - name: Check the model and effort
         env:
           EVAL_MODEL: ${{ inputs.model }}
@@ -133,6 +140,9 @@ jobs:
               exit 1
               ;;
           esac
+          if [ "${EVAL_EFFORT}" = "xhigh" ] && [ -z "${EVAL_MODEL}" ]; then
+            echo "::warning::effort=xhigh with a blank model input: the eval config's model may not support xhigh (Opus 4.6 and Sonnet 4.6 run it as high); pass the model explicitly if the effort matters"
+          fi
 
       - name: Trigger rfe-creator-eval on GitLab
         env:
