@@ -926,6 +926,8 @@ def _bootstrap_installs():
     # in the checkout and every agents/*.md file, not a fixed subset.
     assert 'for skill_dir in "$CONTEXT_DIR"/skills/*/' in script
     assert 'cp "$CONTEXT_DIR"/agents/*.md .claude/agents/' in script
+    # The revision marker sits beside the tree (#334).
+    assert 'MARKER="$CONTEXT_DIR.commit"' in script
 
     skills = set(re.findall(r"skills/([a-z0-9-]+)/scripts/", script))  # incl. export-rubric
     agents = set(re.findall(r'_AGENT="([a-z0-9-]+\.md)"', script))
@@ -937,6 +939,7 @@ def _bootstrap_installs():
     assert {"rfe-scorer.md", "initiative-scorer.md"} <= agents
     return {
         "context": ".context/assess-rfe",
+        "marker": ".context/assess-rfe.commit",
         "skills": {f".claude/skills/{s}" for s in skills},
         "agents": {f".claude/agents/{a}" for a in agents},
     }
@@ -957,7 +960,9 @@ def _update_deps_rm_targets():
 class TestUpdateDepsCoverage:
     def test_rm_list_equals_everything_bootstrap_installs(self):
         installs = _bootstrap_installs()
-        expected = {installs["context"]} | installs["skills"] | installs["agents"]
+        expected = (
+            {installs["context"], installs["marker"]} | installs["skills"] | installs["agents"]
+        )
         assert _update_deps_rm_targets() == expected
 
     def test_rest_of_skill_unchanged(self):

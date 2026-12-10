@@ -647,9 +647,10 @@ descriptor` when nothing is overridden), D11; the snapshot header keys are defer
 `provenance:` header — `pipeline_version` (the plugin manifest's), `pipeline_commit` (the
 checkout's HEAD, `null` outside a git checkout) and the `rubric` that judged the run — `repo`,
 `ref` and `path` from `pipeline.rubric` unless the bootstrap's `ASSESS_RFE_REPO` / `ASSESS_RFE_REF`
-overrides were set (`source: descriptor` or `env`), plus `commit`, HEAD of the vendored
-`.context/assess-rfe` checkout when it is one (`null` otherwise) — so a rubric or descriptor
-change can be told apart from a model change from the report alone. Neither header bumps `report_schema_version`.
+overrides were set (`source: descriptor` or `env`), plus `commit` — HEAD of the vendored
+`.context/assess-rfe` checkout when it is one, else the revision bootstrap recorded in the
+sibling `.context/assess-rfe.commit` for the plain-files copy (`null` otherwise) — so a rubric
+or descriptor change can be told apart from a model change from the report alone. Neither header bumps `report_schema_version`.
 
 **Trust boundary, restated.** The writers read `RFE_CREATOR_BINDING_<TYPE>_*` only — in a
 headless or CI run protected CI variables — and refuse the bare `JIRA_PROJECT` / `JIRA_ISSUE_TYPE`
@@ -954,8 +955,8 @@ the `extra_rules` consistency check, the `annotations_extra` lines, the run-repo
    stem equal to an effective project key, `rubric.ref` a 7–40-char hex SHA (or, for the D3
    embedded rubric `rubric.repo: self`, `rubric.rubric_version` a 7–64-char hex content hash),
    one external `rubric.repo` across all descriptors and one `rubric.ref` for it, repositories
-   compared as the canonical `owner/repo` whatever the spelling (the bootstrap keeps one checkout in
-   `.context/assess-rfe`, cloned from the descriptor's `rubric.repo` at its `rubric.ref`; a second
+   compared as the canonical `owner/repo` whatever the spelling (the bootstrap vendors one rubric
+   tree into `.context/assess-rfe`, fetched from the descriptor's `rubric.repo` at its `rubric.ref`; a second
    external rubric repository needs bootstrap support first, and the lint refuses one until then);
    type families ("Type families" above): a descriptor with `abstract: true` validates against the
    relaxed shape (every `required` lifted, unknown keys and the grammars still enforced), its own

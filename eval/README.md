@@ -13,6 +13,17 @@ Slash commands below (`/eval-setup`, `/eval-run`, etc.) require the [agent-eval-
 /eval-setup
 ```
 
+### Before an eval run
+
+Every case workspace links this checkout's `.context`, and nothing is re-vendored through that link. After upgrading the plugin or bumping `pipeline.rubric.ref`, run these once in the checkout:
+
+```bash
+bash scripts/bootstrap.sh --type rfe          # and --type initiative-rhaistrat for the Initiative eval
+bash scripts/fetch-architecture-context.sh
+```
+
+Otherwise every case stops at its bootstrap ("refusing to replace the vendored tree through it") or runs on the architecture context the checkout already holds. Through a link only a full-SHA pin is served: a branch, tag or abbreviated `ASSESS_RFE_REF` fails in every case, so set it to the full commit in `.context/assess-rfe.commit` or run from the checkout.
+
 ### Run an evaluation
 
 ```bash

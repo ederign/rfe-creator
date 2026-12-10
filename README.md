@@ -154,7 +154,7 @@ Run `/rfe-creator.update-deps` to force-refresh to the latest version.
 
 ## Architecture Context
 
-For RHOAI work, the technical feasibility and strategy reviews use architecture context from [opendatahub-io/architecture-context](https://github.com/opendatahub-io/architecture-context). This is fetched automatically via sparse checkout on first use.
+For RHOAI work, the technical feasibility and strategy reviews use architecture context from [opendatahub-io/architecture-context](https://github.com/opendatahub-io/architecture-context). Each run fetches it automatically from a temporary sparse clone outside the working tree and copies it into `.context/architecture-context/` as plain files, without Git metadata.
 
 ## Jira Integration
 

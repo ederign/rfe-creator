@@ -727,7 +727,7 @@ class TestPerTypeGate:
         assert len(set(refs.values())) == 1, refs
 
     def test_shared_repo_with_two_refs_is_a_cross_finding(self, types_copy):
-        """Rule 6: one checkout per external rubric repo — two pins cannot both be honoured."""
+        """Rule 6: one vendored tree per external rubric repo — two pins cannot both be honoured."""
         _mutate(types_copy, "rfe", lambda d: d["pipeline"]["rubric"].__setitem__("ref", "a" * 40))
         report = _validate(types_copy)
         hits = _assert_finding(
@@ -735,7 +735,7 @@ class TestPerTypeGate:
         )
         assert len(hits) == 1 and len(report.findings) == 1, report.lines()
         assert hits[0].types == frozenset({"rfe", MEMBER})
-        assert "bootstrap.sh keeps one checkout per repo" in hits[0].message
+        assert "bootstrap.sh vendors one rubric tree per repo" in hits[0].message
 
     @pytest.mark.parametrize(
         "spelling",
