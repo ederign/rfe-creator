@@ -72,6 +72,7 @@ def key(name):
     return (numbers, 0, suffix_key)
 names = [entry['name'] for entry in entries
          if isinstance(entry, dict) and isinstance(entry.get('name'), str)
+         and entry.get('type', 'dir') == 'dir'
          and pattern.fullmatch(entry['name'])]
 print(max(names, key=key) if names else '')
 ")
