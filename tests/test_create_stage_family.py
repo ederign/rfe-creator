@@ -121,7 +121,7 @@ def two_initiative_root():
     )
     assert report.ok, report.lines()
     reg = _load(TYPES_ROOT, [MEMBERS_ROOT])
-    assert reg.names() == ["rfe", SECOND_MEMBER, SHIPPED_MEMBER]
+    assert reg.names() == ["rfe", SECOND_MEMBER, SHIPPED_MEMBER, "react-shopping-cart"]
     assert reg.members("initiative") == [SECOND_MEMBER, SHIPPED_MEMBER]
     return MEMBERS_ROOT_ARGS
 
@@ -268,7 +268,9 @@ def test_two_initiative_root_renders_the_members_not_the_family(two_initiative_r
     the family's and the committed member's one example replaces them."""
     result = _cli(*two_initiative_root, "classification")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.startswith("TYPES: rfe, initiative-hooli, initiative-rhaistrat\n")
+    assert result.stdout.startswith(
+        "TYPES: rfe, initiative-hooli, initiative-rhaistrat, react-shopping-cart\n"
+    )
     reg = _load(TYPES_ROOT, [MEMBERS_ROOT])
     family_examples = reg.family("initiative").own["classification"]["examples"]
     assert reg.get(SHIPPED_MEMBER).get("classification.examples") == family_examples

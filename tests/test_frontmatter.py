@@ -30,6 +30,8 @@ class TestDetectSchemaType:
             ("rfe-tasks/", "rfe-task"),
             ("initiative-reviews/", f"{MEMBER}-review"),
             ("initiatives/", f"{MEMBER}-task"),
+            ("react-shopping-cart-reviews/", "react-shopping-cart-review"),
+            ("react-shopping-cart-tasks/", "react-shopping-cart-task"),
         ]
 
     @pytest.mark.parametrize(
@@ -360,7 +362,7 @@ class TestCliUsesTheRung:
         assert (result.returncode, result.stdout) == (1, "")
         assert (
             "frontmatter type: initiative is not a registered type (registered types: rfe, "
-            "initiative-rhaistrat)"
+            "initiative-rhaistrat, react-shopping-cart)"
         ) in result.stderr
 
     def test_set_type_family_is_refused(self, tmp_path):

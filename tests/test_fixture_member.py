@@ -51,19 +51,22 @@ BOOTSTRAP_SCRIPT = "scripts/bootstrap.sh"
 # family (the shape tests/test_type_families.py and tests/test_family_alias.py already load).
 MEMBER_ROOT_ARGS = ("--root", "types", "--extra-roots", MEMBERS_REL)
 TRIPLE_ROOT_ARGS = ("--root", "types", "--extra-roots", f"{MEMBERS_REL}{os.pathsep}{FAMILIES_REL}")
-SHIPPED_NAMES = ["rfe", SHIPPED_MEMBER]
-MEMBER_NAMES = ["rfe", MEMBER, SHIPPED_MEMBER]
-TRIPLE_NAMES = ["rfe", "brief-acme", "brief-globex", MEMBER, SHIPPED_MEMBER]
+# The shipped tree's third type, outside every family (no eval block: not in the eval lists).
+SHOP = "react-shopping-cart"
+SHIPPED_NAMES = ["rfe", SHIPPED_MEMBER, SHOP]
+MEMBER_NAMES = ["rfe", MEMBER, SHIPPED_MEMBER, SHOP]
+TRIPLE_NAMES = ["rfe", "brief-acme", "brief-globex", MEMBER, SHIPPED_MEMBER, SHOP]
 SHIPPED_OK_LINE = (
-    "OK: 2 type(s) valid: rfe, initiative-rhaistrat; 1 family(ies) checked: initiative\n"
+    "OK: 3 type(s) valid: rfe, initiative-rhaistrat, react-shopping-cart; "
+    "1 family(ies) checked: initiative\n"
 )
 MEMBER_OK_LINE = (
-    "OK: 3 type(s) valid: rfe, initiative-hooli, initiative-rhaistrat; "
+    "OK: 4 type(s) valid: rfe, initiative-hooli, initiative-rhaistrat, react-shopping-cart; "
     "1 family(ies) checked: initiative\n"
 )
 TRIPLE_OK_LINE = (
-    "OK: 5 type(s) valid: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat; "
-    "2 family(ies) checked: brief, initiative\n"
+    "OK: 6 type(s) valid: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat, "
+    "react-shopping-cart; 2 family(ies) checked: brief, initiative\n"
 )
 FAMILY_OK_LINE = "OK: 2 type(s) valid: brief-acme, brief-globex; 1 family(ies) checked: brief\n"
 # The one finding of a sync-on run: the fixture's eval.config is an existence stand-in (D7).
@@ -249,14 +252,20 @@ class TestInvisibleByDefault:
         ``resolve --type initiative`` (the single-member alias), the digest's TYPES line,
         gate 1 and ``generate_eval_config.py --check`` answer the shipped lines."""
         assert load(root=TYPES_ROOT, extra_roots=[], env={}).names() == SHIPPED_NAMES
-        assert _verdict(_registry("list")) == (0, "rfe\ninitiative-rhaistrat\n", "")
+        assert _verdict(_registry("list")) == (
+            0,
+            "rfe\ninitiative-rhaistrat\nreact-shopping-cart\n",
+            "",
+        )
         assert _verdict(_registry("resolve", "--type", FAMILY)) == (
             0,
             "TYPE RESOLVED: initiative-rhaistrat (--type)\n",
             "",
         )
         digest = _registry("classification")
-        assert digest.returncode == 0 and digest.stdout.startswith("TYPES: rfe, initiative\n\n")
+        assert digest.returncode == 0 and digest.stdout.startswith(
+            "TYPES: rfe, initiative, react-shopping-cart\n\n"
+        )
         assert f"## {MEMBER} (" not in digest.stdout
         assert _verdict(_validate_cli()) == (0, SHIPPED_OK_LINE, "")
         check = _py("scripts/generate_eval_config.py", "--check")
@@ -280,7 +289,7 @@ class TestInvisibleByDefault:
             2,
             "",
             "ERROR: unknown --type 'initiative-hooli' "
-            "(registered types: rfe, initiative-rhaistrat)\n",
+            "(registered types: rfe, initiative-rhaistrat, react-shopping-cart)\n",
         )
 
     def test_the_shipped_schema_alias_is_still_accepted(self):
@@ -293,7 +302,12 @@ class TestInvisibleByDefault:
     @pytest.mark.parametrize(
         ("argv", "drops", "rc", "stdout_check"),
         [
-            ([REGISTRY_SCRIPT, "list"], 1, 0, lambda out: out == "rfe\ninitiative-rhaistrat\n"),
+            (
+                [REGISTRY_SCRIPT, "list"],
+                1,
+                0,
+                lambda out: out == "rfe\ninitiative-rhaistrat\nreact-shopping-cart\n",
+            ),
             (
                 [REGISTRY_SCRIPT, "resolve", "--type", FAMILY],
                 1,
@@ -311,7 +325,7 @@ class TestInvisibleByDefault:
                 [SUBMIT_SCRIPT, "--help"],
                 4,
                 0,
-                lambda out: "--type {rfe,initiative-rhaistrat}" in out,
+                lambda out: "--type {rfe,initiative-rhaistrat,react-shopping-cart}" in out,
             ),
             ([FRONTMATTER_SCRIPT, "schema", "initiative-hooli-task"], 2, 2, lambda out: out == ""),
         ],
@@ -337,7 +351,8 @@ class TestInvisibleByDefault:
         assert result.stderr.endswith(
             "frontmatter.py schema: error: argument schema_type: invalid choice: "
             "'initiative-hooli-task' (choose from 'rfe-task', 'rfe-review', "
-            "'initiative-rhaistrat-task', 'initiative-rhaistrat-review')\n"
+            "'initiative-rhaistrat-task', 'initiative-rhaistrat-review', "
+            "'react-shopping-cart-task', 'react-shopping-cart-review')\n"
         )
 
     def test_the_allowlisted_root_is_honoured_under_the_marker(self):
@@ -384,7 +399,7 @@ class TestGateOne:
         assert _verdict(result) == (
             1,
             OUT_OF_DATE_LINE + "\n",
-            "validate_types: 1 finding(s) across 3 type(s)\n",
+            "validate_types: 1 finding(s) across 4 type(s)\n",
         )
 
     def test_verify_names_the_member_and_refuses_the_family(self):
@@ -402,7 +417,7 @@ class TestGateOne:
         )
 
     def test_the_triple_root_is_green_and_deterministic(self):
-        """With the brief family too: five types, two families, and every project key resolves
+        """With the brief family too: six types, two families, and every project key resolves
         to exactly one member (HOOLI collides with nothing the suite loads, D2)."""
         report = _validate(extra_roots=(MEMBERS_ROOT, FAMILIES_ROOT))
         assert report.ok, report.lines()
@@ -446,7 +461,7 @@ class TestRegistryFacts:
         assert exc.value.args[0] == TWO_MEMBER_TEXT
         assert _verdict(_registry(*MEMBER_ROOT_ARGS, "list")) == (
             0,
-            "rfe\ninitiative-hooli\ninitiative-rhaistrat\n",
+            "rfe\ninitiative-hooli\ninitiative-rhaistrat\nreact-shopping-cart\n",
             "",
         )
         assert _verdict(_registry(*MEMBER_ROOT_ARGS, "families")) == (
@@ -610,6 +625,7 @@ class TestRegistryFacts:
             ("rfe", "RFE", None, "RHAIRFE"),
             (MEMBER, "Hooli Initiative", FAMILY, "HOOLI"),
             (SHIPPED_MEMBER, "Initiative (RHAISTRAT)", FAMILY, "RHAISTRAT"),
+            (SHOP, "Shop RFE", None, "TSTAPP"),
         ]
         shipped_own = _read_yaml(TYPES_ROOT / SHIPPED_MEMBER / "type.yaml")["classification"]
         assert rows[1]["own_signals"] == OWN_SIGNALS
@@ -620,7 +636,8 @@ class TestRegistryFacts:
         assert (result.returncode, result.stderr) == (0, "")
         out = result.stdout
         assert out.startswith(
-            "TYPES: rfe, initiative-hooli, initiative-rhaistrat\n\n## rfe (RFE)\n"
+            "TYPES: rfe, initiative-hooli, initiative-rhaistrat, react-shopping-cart\n\n"
+            "## rfe (RFE)\n"
         )
         assert "\n## initiative-hooli (Hooli Initiative)\nLabel: Hooli Initiative\n" in out
         assert "\n## initiative-rhaistrat (Initiative)\nLabel: Initiative (RHAISTRAT)\n" in out
@@ -638,25 +655,47 @@ class TestRegistryFacts:
         triple = _registry(*TRIPLE_ROOT_ARGS, "classification")
         assert triple.returncode == 0
         assert triple.stdout.startswith(
-            "TYPES: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat\n"
+            "TYPES: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat, "
+            "react-shopping-cart\n"
         )
 
     @pytest.mark.parametrize(
         ("root_args", "others", "types_line"),
         [
-            (TRIPLE_ROOT_ARGS, MEMBER, "TYPES: rfe, brief-acme, brief-globex"),
-            (TRIPLE_ROOT_ARGS, SHIPPED_MEMBER, "TYPES: rfe, brief-acme, brief-globex"),
-            (TRIPLE_ROOT_ARGS, FAMILY, "TYPES: rfe, brief-acme, brief-globex"),
+            (
+                TRIPLE_ROOT_ARGS,
+                MEMBER,
+                "TYPES: rfe, brief-acme, brief-globex, react-shopping-cart",
+            ),
+            (
+                TRIPLE_ROOT_ARGS,
+                SHIPPED_MEMBER,
+                "TYPES: rfe, brief-acme, brief-globex, react-shopping-cart",
+            ),
+            (
+                TRIPLE_ROOT_ARGS,
+                FAMILY,
+                "TYPES: rfe, brief-acme, brief-globex, react-shopping-cart",
+            ),
             (
                 TRIPLE_ROOT_ARGS,
                 "rfe",
-                "TYPES: brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat",
+                "TYPES: brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat, "
+                "react-shopping-cart",
             ),
-            (TRIPLE_ROOT_ARGS, "brief", "TYPES: rfe, initiative-hooli, initiative-rhaistrat"),
-            (MEMBER_ROOT_ARGS, MEMBER, "TYPES: rfe"),
-            (MEMBER_ROOT_ARGS, SHIPPED_MEMBER, "TYPES: rfe"),
-            (MEMBER_ROOT_ARGS, FAMILY, "TYPES: rfe"),
-            (MEMBER_ROOT_ARGS, "rfe", "TYPES: initiative-hooli, initiative-rhaistrat"),
+            (
+                TRIPLE_ROOT_ARGS,
+                "brief",
+                "TYPES: rfe, initiative-hooli, initiative-rhaistrat, react-shopping-cart",
+            ),
+            (MEMBER_ROOT_ARGS, MEMBER, "TYPES: rfe, react-shopping-cart"),
+            (MEMBER_ROOT_ARGS, SHIPPED_MEMBER, "TYPES: rfe, react-shopping-cart"),
+            (MEMBER_ROOT_ARGS, FAMILY, "TYPES: rfe, react-shopping-cart"),
+            (
+                MEMBER_ROOT_ARGS,
+                "rfe",
+                "TYPES: initiative-hooli, initiative-rhaistrat, react-shopping-cart",
+            ),
         ],
         ids=[
             "triple-member",
@@ -727,8 +766,8 @@ LADDER = [
     (
         ("KONFLUX-5",),
         3,
-        "TYPE AMBIGUOUS: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat "
-        "- pass --type\n",
+        "TYPE AMBIGUOUS: rfe, brief-acme, brief-globex, initiative-hooli, initiative-rhaistrat, "
+        "react-shopping-cart - pass --type\n",
         "",
     ),
     (
@@ -755,7 +794,8 @@ class TestLadder:
     def test_the_two_root_differs_only_in_the_unbound_key_roster(self):
         assert _verdict(_registry(*MEMBER_ROOT_ARGS, "resolve", "KONFLUX-5")) == (
             3,
-            "TYPE AMBIGUOUS: rfe, initiative-hooli, initiative-rhaistrat - pass --type\n",
+            "TYPE AMBIGUOUS: rfe, initiative-hooli, initiative-rhaistrat, react-shopping-cart "
+            "- pass --type\n",
             "",
         )
         assert _verdict(_registry(*MEMBER_ROOT_ARGS, "resolve", "--type", FAMILY)) == (
@@ -822,7 +862,10 @@ class TestImportTimeTables:
     def test_submit_help_lists_the_member(self):
         result = _py(SUBMIT_SCRIPT, "--help", env=_seam())
         assert (result.returncode, result.stderr) == (0, "")
-        assert "--type {rfe,initiative-hooli,initiative-rhaistrat}" in result.stdout
+        assert (
+            "--type {rfe,initiative-hooli,initiative-rhaistrat,react-shopping-cart}"
+            in result.stdout
+        )
 
     def test_the_module_tables_build_for_the_member(self):
         """The adopted tables the scripts derive at import (artifact_utils.SCHEMAS,
@@ -855,10 +898,17 @@ class TestImportTimeTables:
             "initiative-hooli-task",
             "initiative-rhaistrat-review",
             "initiative-rhaistrat-task",
+            "react-shopping-cart-review",
+            "react-shopping-cart-task",
             "rfe-review",
             "rfe-task",
         ]
-        assert data["pipeline_types"] == ["initiative-hooli", "initiative-rhaistrat", "rfe"]
+        assert data["pipeline_types"] == [
+            "initiative-hooli",
+            "initiative-rhaistrat",
+            "react-shopping-cart",
+            "rfe",
+        ]
         assert data["pt"] == {
             "tasks_dir": "artifacts/initiative-hooli",
             "reviews_dir": "artifacts/initiative-hooli-reviews",
@@ -892,6 +942,9 @@ class TestImportTimeTables:
             "tmp/initiative-review-config.yaml",
             "tmp/initiative-split-config.yaml",
             "tmp/initiative-speedrun-config.yaml",
+            "tmp/rsc-review-config.yaml",
+            "tmp/rsc-split-config.yaml",
+            "tmp/rsc-speedrun-config.yaml",
         ]
 
 

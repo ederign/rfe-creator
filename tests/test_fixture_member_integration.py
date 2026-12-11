@@ -594,7 +594,8 @@ class TestFamilyAlias:
         assert r.stdout == ""
         assert r.stderr.endswith(
             "submit.py: error: argument --type: invalid choice: 'initiative' "
-            "(choose from 'rfe', 'initiative-hooli', 'initiative-rhaistrat')\n"
+            "(choose from 'rfe', 'initiative-hooli', 'initiative-rhaistrat', "
+            "'react-shopping-cart')\n"
         )
         assert _hooli_keys(jira) == []
 

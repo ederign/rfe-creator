@@ -9,6 +9,7 @@ persistent cache and no reuse between runs.
 """
 
 import os
+import shutil
 import stat
 import subprocess
 
@@ -367,3 +368,68 @@ class TestArchitectureContext:
         assert result.returncode == 0, result.stderr
         assert "skipping dependency bootstrapping" in result.stdout
         assert not (wd / ".context").exists()
+
+
+SHOP_ARGS = [
+    "--repo",
+    "https://github.com/fullsend-ai/react-shopping-cart",
+    "--path",
+    "docs/architecture",
+    "--dest",
+    ".context/react-shopping-cart-architecture",
+]
+
+
+class TestTypeOwnSource:
+    """A type's own source (pipeline.context_sources --repo/--path/--dest, here the
+    react-shopping-cart descriptor's) goes through the same per-run temporary clone: only the
+    named path is copied into --dest, never Git metadata (#334)."""
+
+    def _workdir(self, tmp_path):
+        wd = tmp_path / "wd"
+        (wd / "scripts").mkdir(parents=True)
+        shutil.copy(os.path.join(REPO_ROOT, "scripts", "type_registry.py"), wd / "scripts")
+        shutil.copytree(os.path.join(REPO_ROOT, "types"), wd / "types")
+        return wd
+
+    def _run(self, wd, fakebin, *args):
+        env = _shim_path(fakebin)
+        env.pop("RFE_SKIP_BOOTSTRAP", None)
+        return subprocess.run(
+            ["bash", SCRIPT, *args], capture_output=True, text=True, env=env, cwd=str(wd)
+        )
+
+    def test_copies_only_the_named_path_without_git_metadata(self, tmp_path):
+        wd = self._workdir(tmp_path)
+        dest = wd / ".context" / "react-shopping-cart-architecture"
+        _write(str(dest / "stale.md"), "old\n")
+        os.makedirs(dest / ".git")
+        fakebin = _fakebin(tmp_path)
+        _git_shim(
+            fakebin,
+            'mkdir -p "$dest/docs/architecture/.git" "$dest/src" "$dest/.git"\n'
+            'echo "# storefront" > "$dest/docs/architecture/overview.md"\n'
+            'echo "code" > "$dest/src/App.tsx"\n',
+        )
+
+        result = self._run(wd, fakebin, *SHOP_ARGS)
+
+        assert result.returncode == 0, result.stderr
+        assert (dest / "docs" / "architecture" / "overview.md").is_file()
+        assert not (dest / "src").exists()
+        assert not (dest / "stale.md").exists()
+        assert not (dest / "LATEST_VERSION").exists()
+        assert list(dest.rglob(".git")) == []
+
+    def test_a_clone_without_the_path_keeps_the_existing_tree(self, tmp_path):
+        wd = self._workdir(tmp_path)
+        dest = wd / ".context" / "react-shopping-cart-architecture"
+        _write(str(dest / "docs" / "architecture" / "overview.md"), "kept\n")
+        fakebin = _fakebin(tmp_path)
+        _git_shim(fakebin, 'mkdir -p "$dest/src"\n')
+
+        result = self._run(wd, fakebin, *SHOP_ARGS)
+
+        assert result.returncode == 1
+        assert "could not fetch docs/architecture" in result.stderr
+        assert (dest / "docs" / "architecture" / "overview.md").read_text() == "kept\n"

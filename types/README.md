@@ -77,7 +77,9 @@ itself is fine — `resolve()` follows the link).
    `types/<name>/eval/pairwise-judge.md`; name the quality threshold `<name>_quality` in
    `eval.thresholds`; then `python3 scripts/generate_eval_config.py --type <name>` writes the
    committed config at `eval.config` (gate 1 renders it, `--check` keeps it in sync — "Generated
-   eval configs" below).
+   eval configs" below). The `eval` block is optional: a demo type with no eval harness (e.g.
+   `react-shopping-cart`) omits it and skips steps 4 and 5, and the validator and the generator
+   skip it.
 5. Meet the provider floor (§3.4): a ≥16-case anonymized eval dataset with at least one sparse or
    adversarial case **and at least four `revision-expected`-tagged weak-draft cases** (the
    `revision_coverage` gate fails every case of a multi-item run that holds a tagged case and revised
@@ -112,14 +114,15 @@ asserts that every differing or one-sided leaf falls under one of these keys:
 | Layout | `dirs.{tasks,originals,reviews}`, `index.enabled`, `companions.comments`, `batch.extra_fields`, `snapshot.{prefix,report_prefix,results_subdir}` (`results_subdir` = the type's subtree of the shared results repository: `''` the root for `rfe`, grandfathered; every other type `<type>-<project lowercased>`, `initiative-rhaistrat/` for the Initiative member `initiative-rhaistrat`, so a second deployment of the type against another Jira project gets its own subtree; a member of a type family names its subtree after itself) |
 | Conventions | `conventions.{type_label,label_prefix,comment_prefix,removed_context_preamble,query_default,parent_key_patterns}`, `conventions.labels.*` (every reserved key; `alignment.*` only when an alignment dimension exists; `type_confirmed` the human exit of the review's misfiled-item check — set by a human, read by the review prompt as the `TYPE_CONFIRMED_LABEL` launch var, composed by no script; `opt_in` only for a type production selects by label — Initiative `initiative-autofix-opt-in` — the value rfe-autofixer's selection JQL and strat-creator's intake should read through `type_registry.py get <type> conventions.labels.opt_in` rather than copy; read by no rfe-creator script) |
 | Schema | `schema.task.extra_fields` (rfe adds `size`), `schema.review.{score_fields,extra_fields,extra_rules}` |
-| Pipeline | `pipeline.{poll_prefix,state_prefix,scorer_agent}`, `pipeline.prompts.*`, `pipeline.dimensions[]` (name/prompt/blocking/condition/skip_stub), `pipeline.rubric.{ref,path,export}`, `pipeline.context_sources[].args` (the `--type` argument) |
+| Pipeline | `pipeline.{poll_prefix,state_prefix,scorer_agent}`, `pipeline.prompts.*`, `pipeline.dimensions[]` (name/prompt/blocking/condition/skip_stub), `pipeline.rubric.{ref,path,export}`, `pipeline.context_sources[].args` (the bootstrap's `--type` argument; a type whose architecture context lives in its own application repository gives the fetch `--repo <url> --path <dir> --dest .context/<dir>`). Each arg is one plain word: no whitespace, shell metacharacters, braces or `..` (schema pattern `^(?!.*\.\.)[A-Za-z0-9._:/@=+-]+$`). A type that omits `context_sources` keeps the rubric bootstrap and the default RHOAI architecture fetch; declaring the list replaces both defaults, so SETUP runs exactly the entries listed: a list without a rubric-bootstrap entry gets no rubric bootstrap, and one without an `architecture-context` entry gets no architecture fetch |
 | Reporting | `reporting.{item_key,criterion_labels,criterion_short_labels,before_score_name_map,pdf.extra_fields,run_report.extra_entry_fields}` |
 | Eval | `eval.{config,dataset,mlflow_experiment,timeout,thresholds,annotations_extra}` (the quality judge is named `<type>_quality`) and the typed prose in `types/<t>/eval/{fragment.yaml,pairwise-judge.md}`; the config at `eval.config` is generated from them ("Generated eval configs" below) |
 
 Identical in both files — shared machinery, **not** extension points: `schema_version`, `kind`,
 `identity.tracker`, `identity.jira.{split_link_type,state_map.close_superseded}`,
 `companions.removed_context`, `schema.task.priority`, `pipeline.{stages,resplit,rubric.repo}`,
-`pipeline.context_sources[]` (name/bootstrap/required), and eight of the ten eval judge thresholds.
+`pipeline.context_sources[]` (name/bootstrap/required; the architecture fetch's args are per type),
+and eight of the ten eval judge thresholds.
 
 **`state_map.approved` and the label-only policy.** `approved` is the one transition a passing
 item can get, and it is optional: a type without it is label-only by design. `rfe` declares
@@ -127,6 +130,8 @@ item can get, and it is optional: a type without it is label-only by design. `rf
 has no such status, and a passing Initiative is recorded as labels (`rubric_pass`, the feasibility
 and alignment labels), never transitioned; an `[Initiative Creator]` comment reports removed context
 or a needs-attention hold, not the pass itself; the next station keys off the labels.
+`react-shopping-cart` omits it too: TSTAPP's Story workflow (New, Refinement, In Progress, Closed)
+has no Approved status.
 `submit.py --auto-approve` for such a type is the parser error naming the type
 and the field, before any scan or Jira call, and `split_submit.py` transitions no child.
 
@@ -437,7 +442,6 @@ and `produces[]` (§3.7 cross-type chain; rfe-creator ships no gate evaluator),
 templates}`, `conventions.query_default`, `schema.task.priority.map_to_tracker` (the `enum`
 beside it feeds `artifact_utils.SCHEMAS` and, per type, `validate_batch_input.ALLOWED_PRIORITIES`;
 the map has no consumer), `schema.review.{extra_scores,extra_rules}`,
-`pipeline.context_sources` (descriptive; SETUP is still hardcoded),
 `pipeline.dimensions[].{blocking, condition.context_exists, setup}`,
 `snapshot.{mode,processed_gate}`.
 

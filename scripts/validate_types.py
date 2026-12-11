@@ -40,7 +40,8 @@ design-proposals/work-item-types-unified.md §3.3:
       resolved, every key used, valid YAML, checks compile, thresholds name
       judges); from the CLI the committed eval.config must also equal a fresh
       render (design §4.5 regenerate-and-diff gate; --no-eval-sync skips it,
-      the Python API defaults to eval_sync=False)
+      the Python API defaults to eval_sync=False). A descriptor without an
+      eval block (the block is optional: a demo type omits it) has no eval gate
     * cross-type invariants, evaluated on EFFECTIVE bindings (§3.2.1(b)):
       unique (tracker, project, issue_type); unique local_prefix,
       local_id_pattern, id_field; unique non-empty poll/state/report prefixes
@@ -286,13 +287,17 @@ PATH_VALUE_PATTERNS = {
     "snapshot.results_subdir": r"^([a-z][a-z0-9-]*)?$",
 }
 # The schema's containment grammars (``$defs.repo_path``, ``$defs.artifact_dir``,
-# ``$defs.dimension.properties.name``), copied verbatim like PATH_VALUE_PATTERNS and pinned to
-# the schema by the same kind of test. They bind the values that become a path, a glob or an id
-# (a file read from the repo root, an artifacts/ subdirectory, a dimension's poll phase and
-# output file name); _path_bound_values lists every descriptor value each one binds.
+# ``$defs.dimension.properties.name``, ``context_sources[].args[]``), copied verbatim like
+# PATH_VALUE_PATTERNS and pinned to the schema by the same kind of test. They bind the values
+# that become a path, a glob, an id or a command word (a file read from the repo root, an
+# artifacts/ subdirectory, a dimension's poll phase and output file name, a SETUP argument);
+# _path_bound_values lists every descriptor value each one binds.
 REPO_PATH_PATTERN = r"^(?!/)(?!\.\.(/|$))(?!.*/\.\.(/|$))\S+$"
 ARTIFACT_DIR_PATTERN = r"^artifacts/[A-Za-z0-9_.-]+$"
 DIMENSION_NAME_PATTERN = r"^[a-z][a-z0-9_-]*$"
+# One plain word per context-source arg: SETUP runs the joined command through format_map,
+# so a brace would raise there, and the shell would split whitespace or expand metacharacters.
+CONTEXT_ARG_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9._:/@=+-]+$"
 
 
 @dataclass
@@ -339,6 +344,12 @@ class Report:
 
 
 # ─── Helpers ───────────────────────────────────────────────────────────────────
+
+
+def has_eval(desc):
+    """Whether the descriptor binds an eval harness (``eval`` is optional: a demo type omits it)."""
+    data = getattr(desc, "data", None)
+    return isinstance(data, dict) and "eval" in data
 
 
 def _opt(desc, dotted, default=None):
@@ -941,6 +952,7 @@ def _path_bound_values(desc):
     * repo paths (REPO_PATH_PATTERN): pipeline.prompts.<key>, pipeline.rubric.path,
       eval.config, eval.dataset, pipeline.dimensions[i].prompt / .setup /
       .condition.context_exists, pipeline.context_sources[i].bootstrap
+    * context-source args (CONTEXT_ARG_PATTERN): pipeline.context_sources[i].args[j]
     * artifact dirs (ARTIFACT_DIR_PATTERN): dirs.<key>, pipeline.rubric.export
     * dimension names (DIMENSION_NAME_PATTERN): pipeline.dimensions[i].name"""
     values = []
@@ -1001,6 +1013,14 @@ def _path_bound_values(desc):
             problems.append(f"{label} must be a mapping, got {source!r}")
             continue
         read(source, "bootstrap", f"{label}.bootstrap", REPO_PATH_PATTERN)
+        args = source.get("args", _ABSENT)
+        if args is _ABSENT:
+            continue
+        if not isinstance(args, list):
+            problems.append(f"{label}.args must be a list, got {args!r}")
+            continue
+        for j, arg in enumerate(args):
+            values.append((f"{label}.args[{j}]", arg, CONTEXT_ARG_PATTERN))
     return values, problems
 
 
@@ -1068,7 +1088,9 @@ def per_type_findings(
     runs every rule on its own: a rule that trips over a shape the schema would have
     rejected becomes one message naming the rule, and the remaining rules still run, so a
     malformed dimension cannot hide a bad rubric pin. ``eval_gate=False`` (gate 3) leaves
-    out the eval gate: the eval pointers in the file references and the fragment rule."""
+    out the eval gate: the eval pointers in the file references and the fragment rule. A
+    descriptor without an ``eval`` block has no eval gate either."""
+    eval_gate = eval_gate and has_eval(desc)
     messages = []
     declared = desc.data.get("type") if isinstance(desc.data, dict) else None
     if declared != desc.name:
@@ -1167,13 +1189,16 @@ def _discriminator(binding):
 
 def member_messages(desc):
     """A member of a type family declares the MEMBER_OWN_KEYS itself and names its
-    ``snapshot.results_subdir`` after itself (its name already carries the project)."""
+    ``snapshot.results_subdir`` after itself (its name already carries the project). ``eval``
+    is optional: ``eval.config`` is member-own only when the merged member has an eval block."""
     family = getattr(desc, "family", None)
     if family is None:
         return []
     own = getattr(desc, "own", None) or {}
     messages = []
     for dotted in _member_own_keys(_opt(desc, "identity.tracker")):
+        if dotted == "eval.config" and not has_eval(desc):
+            continue
         if not _has_own(own, dotted):
             messages.append(
                 f"{dotted}: a member of family {family.name!r} declares its own value (inherited "

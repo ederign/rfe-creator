@@ -245,7 +245,8 @@ class TestResolveWorkspaceDefault:
                 )
             assert exc.value.exit_code == 1
             assert exc.value.args[0] == (
-                f"unknown type 'epic' (RFE_CREATOR_DEFAULT_TYPE); registered types: rfe, {MEMBER}"
+                f"unknown type 'epic' (RFE_CREATOR_DEFAULT_TYPE); registered types: rfe, {MEMBER}, "
+                "react-shopping-cart"
             )
 
     def test_a_two_member_family_is_ambiguous_interactively(self):
@@ -454,7 +455,7 @@ class TestResolveCli:
         assert (result.returncode, result.stdout) == (1, "")
         assert result.stderr == (
             f"ERROR: unknown type 'epic' ({tmp_path / 'rfe-creator.yaml'} default_type); "
-            f"registered types: rfe, {MEMBER}\n"
+            f"registered types: rfe, {MEMBER}, react-shopping-cart\n"
         )
         explicit = _cli("resolve", "--workspace-root", str(tmp_path), "--type", "rfe")
         assert explicit.returncode == 1 and explicit.stderr.startswith("ERROR: unknown type")

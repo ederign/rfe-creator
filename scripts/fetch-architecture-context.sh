@@ -1,5 +1,6 @@
 #!/bin/bash
-# Fetches the latest RHOAI architecture context via a sparse clone.
+# Fetches architecture context via a sparse clone: the latest RHOAI context by default, or a
+# type's own source with --repo/--path/--dest (pipeline.context_sources).
 #
 # fullsend >= 0.58.0 rejects a target checkout containing a nested .git directory before
 # upload (#334), so the clone lives in a private per-run temporary directory outside the
@@ -11,7 +12,71 @@ if [ -n "${RFE_SKIP_BOOTSTRAP:-}" ]; then
   exit 0
 fi
 
-CONTEXT_DIR=".context/architecture-context"
+# Per-type source: a work-item type whose architecture context lives in its application's
+# own repository names it in its descriptor's pipeline.context_sources args
+# (--repo <url> --path <dir in that repo> --dest <dir under .context/>); the type's feasibility
+# prompt reads <dest>/<path>. With no arguments the RHOAI default below applies, unchanged.
+REPO=""
+SUBPATH=""
+DEST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|--path|--dest)
+      if [ $# -lt 2 ]; then
+        echo "ERROR: $1 needs a value" >&2
+        exit 2
+      fi
+      case "$1" in
+        --repo) REPO="$2" ;;
+        --path) SUBPATH="$2" ;;
+        --dest) DEST="$2" ;;
+      esac
+      shift 2
+      ;;
+    *) echo "ERROR: unknown argument '$1' (expected --repo, --path, --dest)" >&2; exit 2 ;;
+  esac
+done
+
+if [ -n "$REPO$SUBPATH$DEST" ]; then
+  if [ -z "$REPO" ] || [ -z "$SUBPATH" ] || [ -z "$DEST" ]; then
+    echo "ERROR: --repo, --path and --dest go together" >&2
+    exit 2
+  fi
+  case "$DEST" in
+    *..*) echo "ERROR: --dest must not contain '..' (got '$DEST')" >&2; exit 2 ;;
+    .context/?*) ;;
+    *) echo "ERROR: --dest must be under .context/ (got '$DEST')" >&2; exit 2 ;;
+  esac
+  case "$SUBPATH" in
+    *..*|/*) echo "ERROR: --path must be relative, without '..' (got '$SUBPATH')" >&2; exit 2 ;;
+  esac
+  for value in "$REPO" "$SUBPATH" "$DEST"; do
+    case "$value" in
+      -*) echo "ERROR: an argument value must not start with '-' (got '$value')" >&2; exit 2 ;;
+    esac
+  done
+  # Only a source a registered type declares (its pipeline.context_sources architecture-context
+  # entry, rendered as the ARCH_FETCH launch var) may be fetched: the allowlist entry for this
+  # script with arguments must not let an agent clone an arbitrary repository.
+  requested="bash scripts/fetch-architecture-context.sh --repo $REPO --path $SUBPATH --dest $DEST"
+  types="$(python3 scripts/type_registry.py list)" || exit 2
+  registered=""
+  for t in $types; do
+    declared="$(python3 scripts/type_registry.py launch-vars "$t" review | sed -n 's/^ARCH_FETCH=//p')"
+    if [ "$declared" = "$requested" ]; then
+      registered="$t"
+      break
+    fi
+  done
+  if [ -z "$registered" ]; then
+    echo "ERROR: no registered type declares this architecture source (--repo $REPO --path $SUBPATH --dest $DEST)" >&2
+    exit 2
+  fi
+  CONTEXT_DIR="${DEST%/}"
+else
+  REPO="https://github.com/opendatahub-io/architecture-context"
+  CONTEXT_DIR=".context/architecture-context"
+fi
 
 remove_stale_stages() {
   # A stage left by a run killed mid-export would otherwise be uploaded with the checkout.
@@ -33,10 +98,18 @@ remove_stale_stages() {
 # the message names the checkout to refresh.
 if [ -L ".context" ]; then
   LINKED_CHECKOUT="$(cd .context 2>/dev/null && dirname "$(pwd -P)")" || LINKED_CHECKOUT="the checkout .context links to"
-  REFRESH="Refresh it with 'bash scripts/fetch-architecture-context.sh' in $LINKED_CHECKOUT"
-  if KEPT_VERSION="$(cat "$CONTEXT_DIR/LATEST_VERSION" 2>/dev/null)" && [ -n "$KEPT_VERSION" ]; then
-    echo "WARN: .context links $LINKED_CHECKOUT/.context; keeping its architecture context ($KEPT_VERSION). $REFRESH" >&2
-    exit 0
+  if [ -n "$SUBPATH" ]; then
+    REFRESH="Refresh it with 'bash scripts/fetch-architecture-context.sh --repo $REPO --path $SUBPATH --dest $DEST' in $LINKED_CHECKOUT"
+    if [ -d "$CONTEXT_DIR/$SUBPATH" ]; then
+      echo "WARN: .context links $LINKED_CHECKOUT/.context; keeping its $CONTEXT_DIR/$SUBPATH. $REFRESH" >&2
+      exit 0
+    fi
+  else
+    REFRESH="Refresh it with 'bash scripts/fetch-architecture-context.sh' in $LINKED_CHECKOUT"
+    if KEPT_VERSION="$(cat "$CONTEXT_DIR/LATEST_VERSION" 2>/dev/null)" && [ -n "$KEPT_VERSION" ]; then
+      echo "WARN: .context links $LINKED_CHECKOUT/.context; keeping its architecture context ($KEPT_VERSION). $REFRESH" >&2
+      exit 0
+    fi
   fi
   echo "ERROR: .context links $LINKED_CHECKOUT/.context, which holds no architecture context. $REFRESH" >&2
   exit 1
@@ -55,11 +128,20 @@ remove_stale_stages "$CONTEXT_DIR"
 # keeps the content files without the metadata.
 [ -d "$CONTEXT_DIR" ] && find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} +
 
-LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
+if [ -n "$SUBPATH" ]; then
+  # A type's own source: the one directory it names, no version lookup.
+  LATEST=""
+  REQUIRED="$SUBPATH"
+  SPARSE=("$SUBPATH")
+else
+  LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
 
-if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
-  echo "Could not detect latest architecture version"
-  exit 1
+  if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
+    echo "Could not detect latest architecture version"
+    exit 1
+  fi
+  REQUIRED="architecture/$LATEST"
+  SPARSE=("architecture/$LATEST" "overlays")
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/rfe-creator-arch.XXXXXX")" || {
@@ -68,17 +150,17 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/rfe-creator-arch.XXXXXX")" || {
 }
 trap 'rm -rf -- "$TMP"' EXIT
 
-if ! git clone --depth 1 --filter=blob:none --sparse https://github.com/opendatahub-io/architecture-context "$TMP/src" \
-  || ! git -C "$TMP/src" sparse-checkout set "architecture/$LATEST" "overlays" \
-  || [ ! -d "$TMP/src/architecture/$LATEST" ]; then
-  echo "ERROR: could not fetch architecture/$LATEST; keeping the existing $CONTEXT_DIR" >&2
+if ! git clone --depth 1 --filter=blob:none --sparse -- "$REPO" "$TMP/src" \
+  || ! git -C "$TMP/src" sparse-checkout set "${SPARSE[@]}" \
+  || [ ! -d "$TMP/src/$REQUIRED" ]; then
+  echo "ERROR: could not fetch $REQUIRED from $REPO; keeping the existing $CONTEXT_DIR" >&2
   exit 1
 fi
 
 # Vendor only the selected paths; --exclude=.git keeps the copy free of Git metadata
 # whatever the source holds.
-PATHS=("architecture/$LATEST")
-[ -d "$TMP/src/overlays" ] && PATHS+=("overlays")
+PATHS=("$REQUIRED")
+[ -z "$SUBPATH" ] && [ -d "$TMP/src/overlays" ] && PATHS+=("overlays")
 STAGE="$CONTEXT_DIR.stage.$$"
 if ! rm -rf -- "$STAGE" || ! mkdir -p -- "$STAGE"; then
   echo "ERROR: could not prepare a staging directory for the architecture context" >&2
@@ -86,10 +168,10 @@ if ! rm -rf -- "$STAGE" || ! mkdir -p -- "$STAGE"; then
 fi
 if ! ( set -o pipefail; tar -C "$TMP/src" -cf - --exclude=.git "${PATHS[@]}" | tar -xf - -C "$STAGE" ); then
   rm -rf -- "$STAGE"
-  echo "ERROR: could not copy architecture/$LATEST into $CONTEXT_DIR" >&2
+  echo "ERROR: could not copy $REQUIRED into $CONTEXT_DIR" >&2
   exit 1
 fi
-if ! printf '%s\n' "$LATEST" > "$STAGE/LATEST_VERSION"; then
+if [ -n "$LATEST" ] && ! printf '%s\n' "$LATEST" > "$STAGE/LATEST_VERSION"; then
   rm -rf -- "$STAGE"
   echo "ERROR: could not record the architecture version in $CONTEXT_DIR" >&2
   exit 1
@@ -102,4 +184,4 @@ if ! rm -rf -- "$CONTEXT_DIR" || ! mv -- "$STAGE" "$CONTEXT_DIR"; then
   exit 1
 fi
 
-echo "Architecture context ready: $CONTEXT_DIR/architecture/$LATEST"
+echo "Architecture context ready: $CONTEXT_DIR/$REQUIRED"
