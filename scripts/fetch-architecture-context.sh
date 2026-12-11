@@ -55,7 +55,23 @@ remove_stale_stages "$CONTEXT_DIR"
 # keeps the content files without the metadata.
 [ -d "$CONTEXT_DIR" ] && find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} +
 
-LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
+# The most recent corpus, shipped or not, derived from the directory names alone (the data
+# repository has no "latest" symlink): version components compare numerically (rhoai-3.10
+# above rhoai-3.9), and a bare rhoai-X.Y (GA) outranks its rhoai-X.Y-ea.N siblings, whose
+# EA numbers also compare numerically. A plain string sort let rhoai-3.7-ea.1 shadow
+# rhoai-3.7 for good (#351). Names of any other shape are ignored.
+SELECT_LATEST='
+import json, re, sys
+PATTERN = re.compile(r"rhoai-(\d+(?:\.\d+)*)(?:-ea\.(\d+))?")
+def rank(name):
+    match = PATTERN.fullmatch(name)
+    version = tuple(int(part) for part in match.group(1).split("."))
+    ea = match.group(2)
+    return (version, 1, 0) if ea is None else (version, 0, int(ea))
+names = [e["name"] for e in json.load(sys.stdin) if PATTERN.fullmatch(e["name"])]
+print(max(names, key=rank) if names else "")
+'
+LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "$SELECT_LATEST")
 
 if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
   echo "Could not detect latest architecture version"
