@@ -100,6 +100,9 @@ Rules that are easy to trip:
   (the fetch script takes each as one argv entry, so quoting never helped). The fetch for an
   application's own architecture docs is `--repo <url> --path <dir> --dest .context/<dir>`, and
   omitting `context_sources` keeps the rubric bootstrap plus the default RHOAI fetch.
+  Declaring the list replaces both defaults: SETUP runs exactly the entries listed, so a list
+  without a rubric-bootstrap entry gets no rubric bootstrap and one without an
+  `architecture-context` entry gets no architecture fetch (`ARCH_FETCH` is `none`).
 - **The eval config is generated.** Never edit `eval.config` by hand: the shared structure and
   every check live in `eval/config/skeleton.yaml`, your type's prose in `eval/fragment.yaml`,
   the facts and thresholds in `type.yaml`. `generate_eval_config.py --check` (gate 1, `make lint`,

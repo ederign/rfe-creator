@@ -287,13 +287,17 @@ PATH_VALUE_PATTERNS = {
     "snapshot.results_subdir": r"^([a-z][a-z0-9-]*)?$",
 }
 # The schema's containment grammars (``$defs.repo_path``, ``$defs.artifact_dir``,
-# ``$defs.dimension.properties.name``), copied verbatim like PATH_VALUE_PATTERNS and pinned to
-# the schema by the same kind of test. They bind the values that become a path, a glob or an id
-# (a file read from the repo root, an artifacts/ subdirectory, a dimension's poll phase and
-# output file name); _path_bound_values lists every descriptor value each one binds.
+# ``$defs.dimension.properties.name``, ``context_sources[].args[]``), copied verbatim like
+# PATH_VALUE_PATTERNS and pinned to the schema by the same kind of test. They bind the values
+# that become a path, a glob, an id or a command word (a file read from the repo root, an
+# artifacts/ subdirectory, a dimension's poll phase and output file name, a SETUP argument);
+# _path_bound_values lists every descriptor value each one binds.
 REPO_PATH_PATTERN = r"^(?!/)(?!\.\.(/|$))(?!.*/\.\.(/|$))\S+$"
 ARTIFACT_DIR_PATTERN = r"^artifacts/[A-Za-z0-9_.-]+$"
 DIMENSION_NAME_PATTERN = r"^[a-z][a-z0-9_-]*$"
+# One plain word per context-source arg: SETUP runs the joined command through format_map,
+# so a brace would raise there, and the shell would split whitespace or expand metacharacters.
+CONTEXT_ARG_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9._:/@=+-]+$"
 
 
 @dataclass
@@ -948,6 +952,7 @@ def _path_bound_values(desc):
     * repo paths (REPO_PATH_PATTERN): pipeline.prompts.<key>, pipeline.rubric.path,
       eval.config, eval.dataset, pipeline.dimensions[i].prompt / .setup /
       .condition.context_exists, pipeline.context_sources[i].bootstrap
+    * context-source args (CONTEXT_ARG_PATTERN): pipeline.context_sources[i].args[j]
     * artifact dirs (ARTIFACT_DIR_PATTERN): dirs.<key>, pipeline.rubric.export
     * dimension names (DIMENSION_NAME_PATTERN): pipeline.dimensions[i].name"""
     values = []
@@ -1008,6 +1013,14 @@ def _path_bound_values(desc):
             problems.append(f"{label} must be a mapping, got {source!r}")
             continue
         read(source, "bootstrap", f"{label}.bootstrap", REPO_PATH_PATTERN)
+        args = source.get("args", _ABSENT)
+        if args is _ABSENT:
+            continue
+        if not isinstance(args, list):
+            problems.append(f"{label}.args must be a list, got {args!r}")
+            continue
+        for j, arg in enumerate(args):
+            values.append((f"{label}.args[{j}]", arg, CONTEXT_ARG_PATTERN))
     return values, problems
 
 

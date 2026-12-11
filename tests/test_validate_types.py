@@ -2078,6 +2078,9 @@ class TestMissingJsonschema:
             (("pipeline", "dimensions", 0, "name"), "Feasibility"),
             (("pipeline", "dimensions", 0, "setup"), "/abs/setup.sh"),
             (("pipeline", "context_sources", 0, "bootstrap"), "a/../../b.sh"),
+            (("pipeline", "context_sources", 0, "args", 1), "{tmp}"),  # format_map would raise
+            (("pipeline", "context_sources", 0, "args", 1), "rfe; rm -rf ."),
+            (("pipeline", "context_sources", 0, "args", 1), "../outside"),
             (("pipeline", "rubric", "path"), "../etc/rubric.md"),
             (("pipeline", "rubric", "export"), "rubric.md"),
             (("eval", "config"), "/tmp/eval.yaml"),
@@ -2139,6 +2142,7 @@ class TestMissingJsonschema:
             ("pipeline.prompts", "types/rfe/template.md"),
             ("pipeline.dimensions", {"name": "feasibility"}),
             ("pipeline.context_sources", "scripts/bootstrap.sh"),
+            ("pipeline.context_sources.0.args", "--type rfe"),
             ("pipeline.dimensions.0", "feasibility"),
         ],
     )
@@ -2173,6 +2177,11 @@ class TestMissingJsonschema:
             validate_types.DIMENSION_NAME_PATTERN
             == defs["dimension"]["properties"]["name"]["pattern"]
         )
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        pipeline = defs[schema["properties"]["pipeline"]["$ref"].rsplit("/", 1)[1]]
+        sources = pipeline["properties"]["context_sources"]
+        args = sources["items"]["properties"]["args"]["items"]["pattern"]
+        assert validate_types.CONTEXT_ARG_PATTERN == args
 
     def test_what_degraded_mode_does_not_catch_is_documented(self, monkeypatch, types_copy):
         """An unknown top-level key is a schema finding only: without jsonschema it passes.

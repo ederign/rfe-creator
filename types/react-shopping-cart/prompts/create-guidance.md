@@ -23,7 +23,7 @@ Internalize the template's **Size Guide** and its **What belongs in a Shop RFE**
 
 - **WHAT/WHY only.** Describe the shopper's need and its justification. Never prescribe how the store implements it.
 - **Owner decisions are WHAT.** A price, the sizes a product is offered in, the storefront wording, a store rule the owner chose — write them in the Owner Decisions section, in shopper terms.
-- **One Shop RFE per distinct need.** If the input describes several needs, write several Shop RFEs. Each should map to roughly one pull request's worth of change.
+- **One Shop RFE per distinct need.** If the input describes several needs that are each valuable on their own, write several Shop RFEs. Delivery-coupled changes stay in one Shop RFE: a product and the store change it cannot be listed without ship together. Each should map to roughly one pull request's worth of change.
 - **Determine size from the acceptance-criteria count.** Count each Shop RFE's acceptance criteria and assign a size from the Size Guide: S (1-2), M (3-4), L (5-7), XL (8+). Use the matching format from the template.
 - **Priority uses Jira values.** Choose from: Blocker, Critical, Major, Normal, Minor. Default to Normal unless the input clearly indicates urgency (an event date, a launch).
 - **Acceptance criteria from the shopper's perspective.** "The shopper sees X" / "The merch team can Y", never "The system implements Z".
