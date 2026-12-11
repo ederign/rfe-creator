@@ -8,13 +8,13 @@ The member reaches every script through the drop-in seam only: each subprocess e
 below carries ``RFE_CREATOR_EXTRA_TYPES`` AND ``RFE_CREATOR_EXTRA_TYPES_ALLOWLIST`` (GitHub
 Actions sets ``CI=true``, under which an unallowlisted root is dropped and ``--type
 initiative-hooli`` reads ``invalid choice``). Pinned here, each against the live emulator:
-submit of a new and of an existing Hooli Initiative, ``--auto-approve`` SKIPPED by the HOOLI
-workflow (the warning path, the first test of the family's "until AISDLC-206" promise),
-``--hold-interrupted``, parent forwarding, the binding mismatch on both scripts, the first
-end-to-end split of an Initiative member, ``fetch_issue.py --fetch-all`` with a parent, and
-the family alias refused once the family has two members. The RHAISTRAT module
-(tests/test_initiative_submit_integration.py) is the reference shape; keys are read back
-through ``jira.search`` because an import bumps the project's counter past the imported key.
+submit of a new and of an existing Hooli Initiative, ``--auto-approve`` REFUSED for the member
+(the family declares no approved state: label-only, AISDLC-206), ``--hold-interrupted``,
+parent forwarding, the binding mismatch on both scripts, the first end-to-end split of an
+Initiative member, ``fetch_issue.py --fetch-all`` with a parent, and the family alias refused
+once the family has two members. The RHAISTRAT module (tests/test_initiative_submit_integration.py)
+is the reference shape; keys are read back through ``jira.search`` because an import bumps the
+project's counter past the imported key.
 """
 
 import json
@@ -177,7 +177,7 @@ Tenant teams over-provision GPUs on the Hooli build farms.
 
 # The RHAISTRAT module's REVIEW_FM shape on the member's id field: the review QUALIFIES under
 # artifact_utils.auto_approve_qualifies (no error, pass, feasible, recommendation submit), so
-# --auto-approve reaches the transition and the HOOLI workflow's refusal is what is pinned.
+# the refusal of --auto-approve is the type's (no approved state), never the review's.
 REVIEW_FM = """\
 ---
 {id_field}: {item_id}
@@ -335,15 +335,14 @@ class TestUpdate:
         assert _read_frontmatter(f"{art_dir}/{TASKS}/HOOLI-1234.md")["status"] == "Ready"
 
 
-# ── submit: the approve transition is skipped ────────────────────────────────────
+# ── submit: no approve transition ────────────────────────────────────────────────
 
 
-class TestApproveSkippedByTheWorkflow:
-    """D5: the member inherits ``state_map.approved: Approved`` (it cannot un-declare the key),
-    so ``--auto-approve`` is accepted and ``_maybe_approve`` is reached for a qualifying review;
-    the HOOLI workflow has no transition to Approved, ``transition_issue`` warns and returns
-    False, and submit posts no approval comment and exits 0 — exactly what the shipped member
-    does against the live RHAISTRAT workflow today."""
+class TestLabelOnlyApproval:
+    """D5: the member inherits the family's ``state_map``, which declares no ``approved``
+    (label-only, AISDLC-206), so ``--auto-approve`` is the parser error before any Jira call —
+    exactly what the shipped member does — and a run without it labels both items and leaves
+    their status where it was."""
 
     def test_the_seeded_workflow_reaches_no_approved_status(self, jira):
         jira.create("HOOLI-1234", "Hooli Initiative", "Original.", issue_type="Initiative")
@@ -353,11 +352,22 @@ class TestApproveSkippedByTheWorkflow:
         assert "Approved" not in targets
         assert "Closed" in targets  # the split's Phase 3
 
-    def test_auto_approve_warns_and_leaves_both_items_new(self, art_dir, jira):
+    def test_auto_approve_refused_then_both_items_labelled_and_new(self, art_dir, jira):
         _write_existing(art_dir, jira, "HOOLI-1234", "Original.", "Revised.")
         _write_new(art_dir, "INITH-001")
 
-        r = _run_submit(art_dir, jira.url, "--auto-approve")
+        # An unreachable server, as the RHAISTRAT twin: the refusal precedes every Jira call.
+        r = _run_submit(art_dir, "http://127.0.0.1:9", "--auto-approve")
+        assert r.returncode == 2, r.stderr
+        assert "Traceback" not in r.stderr
+        assert (
+            f"--auto-approve: type '{MEMBER}' declares no identity.jira.state_map.approved"
+        ) in r.stderr
+        assert _hooli_keys(jira, exclude=("HOOLI-1234",)) == []
+        assert "Original." in _description_text(jira.get("HOOLI-1234"))
+        assert _read_frontmatter(f"{art_dir}/{TASKS}/HOOLI-1234.md")["status"] == "Ready"
+
+        r = _run_submit(art_dir, jira.url)
         assert r.returncode == 0, r.stderr
         assert "Traceback" not in r.stderr
 
@@ -365,14 +375,11 @@ class TestApproveSkippedByTheWorkflow:
         assert "HOOLI-1234: Updated" in r.stdout
         assert f"INITH-001: Created {new_key}" in r.stdout
         assert f"INITH-001: Renamed to {new_key}" in r.stdout
-        assert "Transitioned to Approved" not in r.stdout
+        assert "Transitioned" not in r.stdout
         assert "Posted auto-approve comment" not in r.stdout
-        # The stable part of the warning only: the ``Available: [...]`` tail is the unpinned
-        # emulator's transition order and repr (requirements-dev.txt pins no commit).
-        assert "WARNING: No 'Approved' transition found for HOOLI-1234" in r.stderr
-        assert f"WARNING: No 'Approved' transition found for {new_key}" in r.stderr
 
         for key in ("HOOLI-1234", new_key):
+            assert "initiative-autofix-rubric-pass" in jira.get(key)["fields"]["labels"]
             assert _status(jira, key) == "New"
             assert not [c for c in _comment_texts(jira, key) if "automatically transitioned" in c]
         assert _read_frontmatter(f"{art_dir}/{TASKS}/HOOLI-1234.md")["status"] == "Submitted"

@@ -596,8 +596,8 @@ class TestRegistryFacts:
         assert member.own["eval"] == {"config": "eval-initiative.yaml"}
         assert member.get("reporting.item_key") == "per_initiative"
         assert member.get("identity.jira.state_map") == shipped.get("identity.jira.state_map")
+        # No `approved`: the family is label-only (AISDLC-206).
         assert member.get("identity.jira.state_map") == {
-            "approved": "Approved",
             "close_superseded": {"transition": "Closed", "resolution": "Obsolete"},
         }
         assert member.get("conventions.labels") == shipped.get("conventions.labels")

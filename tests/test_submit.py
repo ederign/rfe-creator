@@ -2255,8 +2255,9 @@ class TestTypeConfigsProjection:
 class TestApproveStateFromTheBinding:
     """identity.jira.state_map.approved is optional in the schema: a registered type without it
     still submits, and only --auto-approve is refused — as a usage error, before any scan or
-    Jira call. Both shipped types declare it (tests/test_type_registry_pins.py pins the value the
-    emulator workflow seeds)."""
+    Jira call. Only ``rfe`` declares it among the shipped types (tests/test_type_registry_pins.py
+    pins the value the emulator workflow seeds); the Initiative family is label-only (AISDLC-206,
+    tests/test_initiative_submit.py::TestLabelOnlyApproval)."""
 
     def _run_memo(self, root, tmp_path, *flags):
         return subprocess.run(

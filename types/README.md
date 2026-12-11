@@ -109,7 +109,7 @@ asserts that every differing or one-sided leaf falls under one of these keys:
 
 | Group | Dotted keys that differ between the two files |
 |---|---|
-| Identity | `type`, `org`, `display.entity`, `display.entity_plural`, `identity.jira.{project,issue_type,key_prefixes}`, `identity.{local_prefix,local_id_pattern,id_field}` |
+| Identity | `type`, `org`, `display.entity`, `display.entity_plural`, `identity.jira.{project,issue_type,key_prefixes}`, `identity.jira.state_map.approved` (optional: absent = label-only, below), `identity.{local_prefix,local_id_pattern,id_field}` |
 | Classification | `classification.{summary,driver,signals,counter_signals,examples}` (§6; "Classification block" below) |
 | Layout | `dirs.{tasks,originals,reviews}`, `index.enabled`, `companions.comments`, `batch.extra_fields`, `snapshot.{prefix,report_prefix,results_subdir}` (`results_subdir` = the type's subtree of the shared results repository: `''` the root for `rfe`, grandfathered; every other type `<type>-<project lowercased>`, `initiative-rhaistrat/` for the Initiative member `initiative-rhaistrat`, so a second deployment of the type against another Jira project gets its own subtree; a member of a type family names its subtree after itself) |
 | Conventions | `conventions.{type_label,label_prefix,comment_prefix,removed_context_preamble,query_default,parent_key_patterns}`, `conventions.labels.*` (every reserved key; `alignment.*` only when an alignment dimension exists; `type_confirmed` the human exit of the review's misfiled-item check — set by a human, read by the review prompt as the `TYPE_CONFIRMED_LABEL` launch var, composed by no script; `opt_in` only for a type production selects by label — Initiative `initiative-autofix-opt-in` — the value rfe-autofixer's selection JQL and strat-creator's intake should read through `type_registry.py get <type> conventions.labels.opt_in` rather than copy; read by no rfe-creator script) |
@@ -119,10 +119,21 @@ asserts that every differing or one-sided leaf falls under one of these keys:
 | Eval | `eval.{config,dataset,mlflow_experiment,timeout,thresholds,annotations_extra}` (the quality judge is named `<type>_quality`) and the typed prose in `types/<t>/eval/{fragment.yaml,pairwise-judge.md}`; the config at `eval.config` is generated from them ("Generated eval configs" below) |
 
 Identical in both files — shared machinery, **not** extension points: `schema_version`, `kind`,
-`identity.tracker`, `identity.jira.{split_link_type,state_map}`, `companions.removed_context`,
-`schema.task.priority`, `pipeline.{stages,resplit,rubric.repo}`, `pipeline.context_sources[]`
-(name/bootstrap/required; the architecture fetch's args are per type), and eight of the ten eval
-judge thresholds.
+`identity.tracker`, `identity.jira.{split_link_type,state_map.close_superseded}`,
+`companions.removed_context`, `schema.task.priority`, `pipeline.{stages,resplit,rubric.repo}`,
+`pipeline.context_sources[]` (name/bootstrap/required; the architecture fetch's args are per type),
+and eight of the ten eval judge thresholds.
+
+**`state_map.approved` and the label-only policy.** `approved` is the one transition a passing
+item can get, and it is optional: a type without it is label-only by design. `rfe` declares
+`approved: Approved`; the Initiative family omits it (AISDLC-206) — RHAISTRAT's Initiative workflow
+has no such status, and a passing Initiative is recorded as labels (`rubric_pass`, the feasibility
+and alignment labels), never transitioned; an `[Initiative Creator]` comment reports removed context
+or a needs-attention hold, not the pass itself; the next station keys off the labels.
+`react-shopping-cart` omits it too: TSTAPP's Story workflow (New, Refinement, In Progress, Closed)
+has no Approved status.
+`submit.py --auto-approve` for such a type is the parser error naming the type
+and the field, before any scan or Jira call, and `split_submit.py` transitions no child.
 
 ## Owning org (`org`)
 
@@ -271,8 +282,8 @@ names the root (`--extra-roots tests/fixtures/type-members`; the commands are in
 member owns (project and key prefix, local id and id field, directories, the four prefixes and
 `results_subdir`, same-project Outcomes with the write prefix in `parent_key_patterns`,
 `display.entity`, an `eval.config` stand-in) and proving on the real family the member ladder, the
-create step's member question and the emulator paths (a submit whose approve transition the workflow
-does not offer, a split, a fetch with a parent). Three decisions in this registry still assume the
+create step's member question and the emulator paths (a label-only submit that refuses
+`--auto-approve`, a split, a fetch with a parent). Three decisions in this registry still assume the
 family has one SHIPPED member; a real second project takes them when it is enabled rather than
 inheriting them. The eval identity is the family's (`generate_eval_config.eval_stem`): two members
 would share the run name `<family>-speedrun`, the judge key `<family>_quality` and the MLflow

@@ -869,9 +869,9 @@ class TestSubmitTypeConfigs:
         assert "auto_approve_qualifies(review_data)" in read("scripts/split_submit.py")
         assert 'review_data.get("feasibility") == "feasible"' not in source
         assert "feasible" == list(ctx.labels["feasibility"])[0]
-        # react-shopping-cart declares no approved state (TSTAPP's Story workflow has no
-        # Approved status): only --auto-approve needs it, and it is refused for that type.
-        approved = ctx.jira["state_map"].get("approved", "Approved")
+        # Absent for a type that never approves (the Initiative family, AISDLC-206,
+        # and react-shopping-cart: label-only).
+        approved = ctx.jira["state_map"].get("approved")
         assert 'approved_status = desc.get("identity.jira.state_map.approved", None)' in source
         # Optional in the schema: only --auto-approve requires it, refused before any Jira call.
         assert "if args.auto_approve and not approved_status:" in source
@@ -889,6 +889,10 @@ class TestSubmitTypeConfigs:
             "scripts/split_submit.py"
         )
         assert 'transition_issue(server, user, token, jira_key, "Approved")' not in source
+        if approved is None:
+            # No approve target: --auto-approve is the parser error above, and the emulator
+            # workflow of the type's project offers no approve transition to exercise.
+            return
         assert f'_global_approve = (None, "Approve", "{approved}")' in read("tests/conftest.py"), (
             "identity.jira.state_map.approved: the emulator's global Approve transition "
             "(tests/conftest.py:105) no longer targets the descriptor's state"
@@ -3447,6 +3451,7 @@ EXTENSION_POINTS = [
     r"^display\.",
     r"^classification\.",
     r"^identity\.jira\.(project|issue_type|key_prefixes)",
+    r"^identity\.jira\.state_map\.approved$",  # optional: absent = label-only (AISDLC-206)
     r"^identity\.(local_prefix|local_id_pattern|id_field)$",
     r"^dirs\.",
     r"^index\.enabled$",
@@ -3470,7 +3475,7 @@ SHARED_MACHINERY = [
     "kind",
     "identity.tracker",
     "identity.jira.split_link_type",
-    "identity.jira.state_map",
+    "identity.jira.state_map.close_superseded",
     "companions.removed_context",
     "schema.task.priority",
     "pipeline.stages",
