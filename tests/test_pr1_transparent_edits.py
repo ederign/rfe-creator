@@ -1029,6 +1029,87 @@ class TestEvalWorkflow:
         assert '"variables[EVAL_TYPE]=${EVAL_TYPE}"' in text
         assert "variables[EVAL_CONFIG]" not in text
 
+    def test_model_and_effort_are_free_text_and_sent_as_variables(self):
+        text = _read(".github/workflows/rfe-creator-eval.yml")
+        wf = yaml.safe_load(text)
+        inputs = wf[True]["workflow_dispatch"]["inputs"]
+        for name in ("model", "effort"):
+            assert inputs[name]["type"] == "string"
+            # Blank defers to the eval config: no default pinned here to drift from it.
+            assert inputs[name]["required"] is False
+            assert inputs[name]["default"] == ""
+            assert "options" not in inputs[name]
+        assert '"variables[MODEL]=${EVAL_MODEL}"' in text
+        assert '"variables[SUBAGENT_MODEL]=${EVAL_MODEL}"' in text
+        assert '"variables[EFFORT]=${EVAL_EFFORT}"' in text
+        # The effort allow-list is the eval configs' runner comment.
+        assert '""|low|medium|high|xhigh|max' in text
+
+    @staticmethod
+    def _model_effort_check_script():
+        wf = yaml.safe_load(_read(".github/workflows/rfe-creator-eval.yml"))
+        steps = wf["jobs"]["trigger-eval"]["steps"]
+        step = next(s for s in steps if s.get("name") == "Check the model and effort")
+        return step["run"]
+
+    @pytest.mark.parametrize(
+        "model,effort,ok",
+        [
+            ("claude-opus-5-5", "medium", True),
+            ("claude-opus-4-6", "high", True),
+            ("claude-sonnet-5-5", "xhigh", True),
+            ("claude-opus-5-5", "max", True),
+            ("", "", True),
+            ("", "medium", True),
+            ("claude-opus-5-5", "", True),
+            ("claude-3-5-sonnet-20241022", "high", True),
+            ("claude-opus-4-5@20251101", "high", True),
+            ("claude-opus-4-", "high", False),
+            ("claude-opus-4--6", "high", False),
+            ("claude-opus-4-5@2025", "high", False),
+            ("claude-opus", "high", False),
+            ("claude-sonnet", "high", False),
+            ("opus", "low", False),
+            ("openrouter:/z-ai/glm-5.2", "xhigh", False),
+            ("Claude-opus-5.5", "medium", False),
+            ("claude-opus-5.5", "medium", False),
+            ("claude opus", "high", False),
+            ("claude-opus-5-5", "highest", False),
+        ],
+    )
+    def test_model_and_effort_check_runs(self, model, effort, ok):
+        result = subprocess.run(
+            ["bash", "-c", self._model_effort_check_script()],
+            env={**os.environ, "EVAL_MODEL": model, "EVAL_EFFORT": effort},
+            capture_output=True,
+            text=True,
+        )
+        assert (result.returncode == 0) is ok, result.stderr or result.stdout
+        if not ok:
+            assert "::error::" in result.stdout
+
+    @pytest.mark.parametrize(
+        "model,effort,warns",
+        [
+            ("", "xhigh", True),
+            ("", "high", False),
+            ("claude-opus-4-6", "xhigh", False),
+            ("claude-opus-5-5", "xhigh", False),
+        ],
+    )
+    def test_xhigh_without_an_explicit_model_warns(self, model, effort, warns):
+        """A blank model defers to the eval config, which this workflow does not read, so
+        xhigh cannot be checked against the effective model — Claude Code runs it as high
+        on Opus 4.6 and Sonnet 4.6. Warn (a PR may change the config) but never fail."""
+        result = subprocess.run(
+            ["bash", "-c", self._model_effort_check_script()],
+            env={**os.environ, "EVAL_MODEL": model, "EVAL_EFFORT": effort},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
+        assert ("::warning::" in result.stdout) is warns, result.stdout
+
 
 class TestDocs:
     @pytest.mark.parametrize("doc", ["AGENTS.md", "CLAUDE.md", "README.md"])

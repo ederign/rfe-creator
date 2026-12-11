@@ -81,8 +81,13 @@ pre-script and post-script. It overrides only:
   declares `rfe-creator`; the two files differ only in the frontmatter, and
   `tests/test_fullsend_eval_harness.py` fails when the bodies drift (copy `prompt.md`'s body
   over);
-- `env.sandbox`: `JIRA_SERVER`/`JIRA_USER` as literals, and
-  `CLAUDE_CODE_SUBAGENT_MODEL` from `${AGENT_EVAL_SUBAGENT_MODEL}`;
+- `env.sandbox`: `JIRA_SERVER`/`JIRA_USER` as literals,
+  `CLAUDE_CODE_SUBAGENT_MODEL` from `${AGENT_EVAL_SUBAGENT_MODEL}`, and
+  `CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1"`, so the eval's subagent model also wins over a
+  launch that names one (rfe-review's `model: opus`); without it a run of another model
+  family leaves those agents on Opus. Needs Claude Code >= 2.1.257 in the sandbox image
+  (the pinned digest reports 2.1.260, on linux/amd64 and linux/arm64 alike); an older one
+  ignores the variable silently;
 - `env.runner`: the three `JIRA_*` keys as literals (`JIRA_TOKEN: "eval-no-jira"`), so the
   host needs no Jira credentials;
 - the `jira` provider (`jira-provider-eval.yaml`, literal placeholder credential) and the
