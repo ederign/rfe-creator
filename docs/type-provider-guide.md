@@ -189,8 +189,9 @@ Rules that are easy to trip:
   `state_map.approved` with a `None` default at startup and only `--auto-approve` requires it
   (a usage error naming the type and the field, before any scan or Jira call). A type without
   `approved` is label-only by design: the Initiative family omits it (AISDLC-206), so a passing
-  Initiative is recorded as labels (`rubric_pass`, the feasibility and alignment labels) and an
-  `[Initiative Creator]` comment, never transitioned, and the next station keys off the labels.
+  Initiative is recorded as labels (`rubric_pass`, the feasibility and alignment labels), never
+  transitioned (an `[Initiative Creator]` comment reports removed context or a needs-attention
+  hold, not the pass itself), and the next station keys off the labels.
   Omit it when the tracker workflow has no status the tool should move a passing item to — a
   declared status the workflow cannot reach only turns `--auto-approve` into a skipped
   transition at run time. Copying `types/rfe/` keeps them all.

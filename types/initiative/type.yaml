@@ -51,7 +51,7 @@ identity:
   jira:
     issue_type: Initiative                              # submit.py:95; split_submit.py:130; sent BY NAME jira_utils.py:175 (id 10103 in AGENTS.md:129 is unused)
     split_link_type: "Work item split"                  # split_submit.py:210,:410,:497,:610,:685,:716 (shared with rfe)
-    state_map:                                          # no `approved`, by design (AISDLC-206): an Initiative that passes is recorded as labels (rubric_pass, feasibility, alignment) and an [Initiative Creator] comment, never a transition — the next station keys off the labels. submit.py refuses --auto-approve for the family before any Jira call
+    state_map:                                          # no `approved`, by design (AISDLC-206): an Initiative that passes is recorded as labels (rubric_pass, feasibility, alignment), never a transition — the next station keys off the labels; an [Initiative Creator] comment reports removed context or a needs-attention hold, not the pass. submit.py refuses --auto-approve for the family before any Jira call
       close_superseded: { transition: Closed, resolution: Obsolete }   # split_submit.py:820 (target status name .lower()=="closed"), :837 resolution (shared)
 
 index: { enabled: false }                               # submit.py:126 has_index; split_submit.py:145 do_rebuild_index; no initiative index file exists

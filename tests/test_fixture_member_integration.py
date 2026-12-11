@@ -356,7 +356,8 @@ class TestLabelOnlyApproval:
         _write_existing(art_dir, jira, "HOOLI-1234", "Original.", "Revised.")
         _write_new(art_dir, "INITH-001")
 
-        r = _run_submit(art_dir, jira.url, "--auto-approve")
+        # An unreachable server, as the RHAISTRAT twin: the refusal precedes every Jira call.
+        r = _run_submit(art_dir, "http://127.0.0.1:9", "--auto-approve")
         assert r.returncode == 2, r.stderr
         assert "Traceback" not in r.stderr
         assert (

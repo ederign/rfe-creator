@@ -219,24 +219,23 @@ def jira(jira_emu):
     # 2026-10-28) to the live Initiative workflow's statuses: New, Backlog, Refinement, To Do,
     # In Progress, Review, Release Pending, Closed. There is no Approved status: the Initiative
     # family is label-only (AISDLC-206) and declares no identity.jira.state_map.approved. The
-    # global Close is the split's Phase 3 (state_map.close_superseded). The transition names
-    # between the statuses are illustrative; no script under test takes them.
+    # global Closed is the split's Phase 3 (state_map.close_superseded). Every live transition is
+    # global (offered from every status), so the seed is one global transition per status.
+    # Release Pending is a Done-category status live (id 10158): the selection JQL's
+    # `statusCategory != Done` excludes it and split_submit.py reads it as parent_closed.
     if not any(s["name"] == "Release Pending" for s in seed_service.STATUSES):
         seed_service.STATUSES = seed_service.STATUSES + [
-            {"name": "Release Pending", "category": "indeterminate"}
+            {"name": "Release Pending", "category": "done"}
         ]
     seed_service.WORKFLOWS["RHAISTRAT Workflow"] = [
-        ("New", "Move to Backlog", "Backlog"),
-        ("New", "Start Refinement", "Refinement"),
-        ("Backlog", "Start Refinement", "Refinement"),
-        ("Refinement", "Ready", "To Do"),
-        ("To Do", "Start Progress", "In Progress"),
-        ("In Progress", "Submit for Review", "Review"),
-        ("Review", "Reopen", "In Progress"),
-        ("Review", "Release", "Release Pending"),
-        ("Release Pending", "Reopen", "In Progress"),
-        ("Closed", "Reopen", "New"),
-        (None, "Close", "Closed"),
+        (None, "New", "New"),
+        (None, "Backlog", "Backlog"),
+        (None, "Refinement", "Refinement"),
+        (None, "To Do", "To Do"),
+        (None, "In Progress", "In Progress"),
+        (None, "Review", "Review"),
+        (None, "Release Pending", "Release Pending"),
+        (None, "Closed", "Closed"),
     ]
     seed_service.PROJECT_WORKFLOWS["RHAISTRAT"] = "RHAISTRAT Workflow"
 

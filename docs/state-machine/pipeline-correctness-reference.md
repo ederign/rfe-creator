@@ -1137,8 +1137,9 @@ later-pass hold stays held where the state file is gone (a manual submit job in 
 workspace).
 
 The two switches (AISDLC-279). The hold was first armed by `--auto-approve` alone, which
-the RFE production job passes; the Initiative jobs run with auto-approve off during the
-opt-in period, and on them the 2026-09-29 shape would have published. `--hold-interrupted`
+the RFE production job passes; the Initiative jobs cannot pass it (the family declares no
+`state_map.approved`: label-only by design, AISDLC-206), and on them the 2026-09-29 shape would
+have published. `--hold-interrupted`
 arms the same hold without the approval transition and reads no approved state from the
 type's binding, so a type that never approves can pass it. Every non-interactive run that
 does not pass `--auto-approve` must pass `--hold-interrupted`; passing both holds once

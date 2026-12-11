@@ -125,8 +125,9 @@ Identical in both files — shared machinery, **not** extension points: `schema_
 item can get, and it is optional: a type without it is label-only by design. `rfe` declares
 `approved: Approved`; the Initiative family omits it (AISDLC-206) — RHAISTRAT's Initiative workflow
 has no such status, and a passing Initiative is recorded as labels (`rubric_pass`, the feasibility
-and alignment labels) and an `[Initiative Creator]` comment, never transitioned; the next station
-keys off the labels. `submit.py --auto-approve` for such a type is the parser error naming the type
+and alignment labels), never transitioned; an `[Initiative Creator]` comment reports removed context
+or a needs-attention hold, not the pass itself; the next station keys off the labels.
+`submit.py --auto-approve` for such a type is the parser error naming the type
 and the field, before any scan or Jira call, and `split_submit.py` transitions no child.
 
 ## Owning org (`org`)

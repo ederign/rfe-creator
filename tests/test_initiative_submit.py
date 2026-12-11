@@ -330,7 +330,7 @@ class TestAutoRevisedLabel:
 
 class TestLabelOnlyApproval:
     """The Initiative family declares no ``identity.jira.state_map.approved`` (AISDLC-206): a
-    passing Initiative is recorded as labels and a comment, never transitioned. ``--auto-approve``
+    passing Initiative is recorded as labels, never transitioned. ``--auto-approve``
     is refused with the parser error before any scan or Jira call. The shared approve gate
     (failing, indeterminate, needs-attention) is covered on the RFE type in
     tests/test_submit.py::TestApprovedTransition."""
@@ -368,8 +368,9 @@ class TestLabelOnlyApproval:
 
         stdout, stderr, rc = _run_submit(art_dir)
         assert rc == 0, stderr
-        assert "Would create" in stdout
-        assert "initiative-autofix-rubric-pass" in stdout
+        assert "INIT-001: Would create" in stdout
+        assert "RHAISTRAT-1234: Would update" in stdout
+        assert stdout.count("initiative-autofix-rubric-pass") == 2  # the existing and the new item
         assert "Would transition" not in stdout
 
     def test_split_recommendation_no_rubric_pass(self, art_dir):

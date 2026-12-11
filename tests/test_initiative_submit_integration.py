@@ -610,7 +610,7 @@ class TestReplayIdempotency:
 
 class TestLabelOnlyApprovalIntegration:
     """The Initiative family declares no ``identity.jira.state_map.approved`` (AISDLC-206): a
-    passing Initiative is recorded as labels and comments, never transitioned, and
+    passing Initiative is recorded as labels, never transitioned, and
     ``--auto-approve`` is refused with the parser error before any Jira call. The emulator's
     RHAISTRAT workflow (tests/conftest.py) carries the live statuses, none of them Approved."""
 
@@ -631,11 +631,21 @@ class TestLabelOnlyApprovalIntegration:
         assert transitions["transitions"], "an imported RHAISTRAT issue has a workflow"
         assert "Approved" not in targets
         assert "Closed" in targets  # the split's Phase 3
+        # The one status fact the scripts read: Release Pending and Closed are Done live, so the
+        # selection JQL's `statusCategory != Done` excludes both and split_submit.py reads a
+        # parent in either as already closed.
+        categories = {
+            s["name"]: s["statusCategory"]["key"] for s in jira.request("GET", "/rest/api/2/status")
+        }
+        assert categories["Release Pending"] == "done"
+        assert categories["Closed"] == "done"
 
     def test_auto_approve_refused_before_any_jira_call(self, art_dir, jira):
         self._seed(art_dir, jira, _review("RHAISTRAT-1234", auto_revised="true"))
 
-        r = _run_submit(art_dir, jira.url, ["--auto-approve"])
+        # An unreachable server: the refusal precedes require_env() and every Jira call, so a
+        # request before it would be a connection error (exit 1), not the parser error.
+        r = _run_submit(art_dir, "http://127.0.0.1:9", ["--auto-approve"])
         assert r.returncode == 2, r.stderr
         assert (
             f"--auto-approve: type '{MEMBER}' declares no identity.jira.state_map.approved"
