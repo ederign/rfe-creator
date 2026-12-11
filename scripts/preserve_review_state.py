@@ -1,6 +1,7 @@
 """Save and restore cumulative review state across re-assessment cycles.
 
-Saves before_scores, the auto_revised flag, the auto_revised_cycle marker, a
+Saves before_scores, the auto_revised flag, the auto_revised_cycle marker, the first review's
+split verdict (before_recommendation), a
 classification needs-attention flag (AISDLC-191) and revision history to a JSON state file before
 re-review, then restores them after
 the new review file is written. The re-review recreates the review file from
@@ -158,6 +159,9 @@ def save(rfe_id):
         # run (collect_recommendations.py --reassess buckets it DONE), so the verdict is
         # never overwritten and there is nothing to restore.
         "classification_flag": _classification_flag(data),
+        # The first review's split verdict, kept by split_collect.py before its rewrite to
+        # revise; a re-review writes a fresh review that would otherwise drop it.
+        "before_recommendation": data.get("before_recommendation"),
     }
 
     spath = state_path(rfe_id)
@@ -193,6 +197,12 @@ def restore(rfe_id, keep_state=False):
         fm_updates["before_score"] = state["before_score"]
     if state.get("before_scores"):
         fm_updates["before_scores"] = state["before_scores"]
+    # The first review's verdict is set once and never changes: restore it only where the
+    # fresh review has none. A state file written before this key existed restores nothing.
+    if state.get("before_recommendation") is not None:
+        current, _ = read_frontmatter(rpath)
+        if current.get("before_recommendation") is None:
+            fm_updates["before_recommendation"] = state["before_recommendation"]
     # Only ever raise the flag: the fresh review defaults it to false, and a
     # revision that happened in an earlier cycle stays a revision. A state file
     # written before this key existed simply leaves the flag alone.

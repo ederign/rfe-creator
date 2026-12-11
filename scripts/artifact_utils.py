@@ -306,8 +306,8 @@ def _task_schema(desc):
 def _review_schema(desc):
     """The ``<type>-review`` schema. Field order: id, local_id, type, tracker_ref, the shared
     review fields (scores / before_scores nested over ``schema.review.score_fields``; the
-    needs_attention_source / needs_attention_dimension pair and auto_revised_cycle close
-    them), then
+    needs_attention_source / needs_attention_dimension pair, auto_revised_cycle and
+    before_recommendation close them), then
     the type's extra fields appended last (initiative: alignment, whose default is the
     string "not_assessed" so an item with no RHAISTRAT parent reads the same here as in
     its alignment file)."""
@@ -355,6 +355,16 @@ def _review_schema(desc):
             # the last pass the pipeline launched for the item. No `default` key: a review
             # that never sets it stays byte-identical.
             "auto_revised_cycle": {"type": "int", "required": False},
+            # The first review's recommendation, written by split_collect.py before it
+            # rewrites a first-review `split` to `revise` (no-split, no status file, no
+            # children), so the eval can still read what the first review said. Saved and
+            # restored across re-reviews by preserve_review_state.py. No `default` key: a
+            # review that was never split stays byte-identical.
+            "before_recommendation": {
+                "type": "string",
+                "required": False,
+                "enum": list(_RECOMMENDATION_ENUM),
+            },
         }
     )
     schema.update(_extra_fields(desc, "schema.review.extra_fields"))

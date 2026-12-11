@@ -23,6 +23,10 @@ Reviewed contract changes so far:
     family: no alias key). The two renamed keys are the whole diff — every per-field byte is
     unchanged, and `frontmatter.py schema initiative-task` still names the member's schema
     through the family alias (the argparse converter), so no stored artifact changes.
+  * #314: every `<type>-review` schema gains an optional `before_recommendation` (the
+    recommendation enum, no `default`), appended after `auto_revised_cycle`.
+    split_collect.py writes it before rewriting a first-review `split` to `revise`, so the
+    eval can grade the first review's verdict; a review that never sets it is unchanged.
 """
 
 import difflib

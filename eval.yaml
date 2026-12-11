@@ -121,7 +121,9 @@ dataset:
       - expected_recommendation (nullable string: submit/revise/split/reject/reclassify):
         the first review's recommendation (a revision-expected draft is revised
         afterwards; a reclassify item is held, so first and final coincide).
-        No deterministic judge reads it.
+        Graded by first_review_expectation with expected_scores and expected_pass;
+        on a revision-expected case revise and expected_pass false are left to
+        revision_coverage.
       - expected_feasibility (nullable string)
       - expected_needs_attention (nullable bool): the review's needs_attention
         at the end of the run (after any revision), not at the first review
@@ -131,7 +133,8 @@ dataset:
         (case-insensitive search)
       - expected_classification (nullable)
       - known_issues (list)
-      - score_tolerance (int, default 1)
+      - score_tolerance (int, default 1; no judge reads it: first_review_expectation
+        compares the 0-2 expected_scores exactly)
       - tags (list): free-form labels; `revision-expected` marks a
         deliberately weak draft that the revision_coverage judge requires
         the pipeline to auto-revise (see eval/README.md)
@@ -190,7 +193,9 @@ outputs:
           needs_attention_source (feasibility/alignment/rubric/classification/agent, optional),
           needs_attention_dimension (a score field, optional),
           scores.what/why/open_to_how/not_a_task/right_sized (each 0-2),
-          before_score, before_scores (pre-revision scores).
+          before_score, before_scores (pre-revision scores),
+          before_recommendation (optional: the first review's split verdict, kept
+          when the split step rewrites it to revise).
         {ID}-feasibility.md: Technical feasibility assessment with
           blockers, strategy considerations, scope assessment.
         {ID}-split-status.yaml: Written only for splits; contains
@@ -1035,6 +1040,107 @@ judges:
           detail = "; ".join(f"{i}: {', '.join(e)}" for i, e in sorted(revised.items()))
           return (True, f"revised ({detail}); {coverage}")
       return (True, f"not revised (untagged); {coverage}")
+  - name: first_review_expectation
+    description: |
+      Compare the FIRST review with the case's first-review labels:
+      expected_scores (each non-null criterion must equal the review's before_scores
+      exactly: on a 0-2 scale a tolerance of 1 could only fail an opposite extreme, so
+      score_tolerance is not used here), expected_pass (total >= 7 with no zero, on
+      before_scores) and expected_recommendation (revise: auto-revised or a revise
+      recommendation; split: the first review said split, read from the review's
+      before_recommendation, which split_collect.py writes before it rewrites a no-split
+      or childless split to revise, and which survives re-reviews; it lives on the case's
+      own review file, so batch mode, where split children are attributed to no case,
+      grades it the same, with no reliance on task-file counts or child ordering;
+      reject: a reject recommendation with no revision; submit: submitted without
+      revision; reclassify: a reclassify recommendation, which the pipeline holds, so
+      the first review is the final one). An unknown expected_recommendation fails
+      loudly. These labels describe the first review (eval/README.md). On a case tagged
+      revision-expected, expected_pass false and expected_recommendation revise are
+      revision_coverage's to test (a first review that passes never revises), so they
+      are skipped here and one miss is not counted twice; the targeted expected_scores
+      stay, since they test WHICH criterion the first review caught. The reviewed item
+      is the lowest-id review. A case without any of these labels is not checked, and
+      neither is a case whose annotations do not reach the judge (a Harbor trial ships
+      no annotations.yaml: there this check always reports "not checked").
+    check: |
+      import yaml
+
+      ann = outputs.get("annotations")
+      ann = ann if isinstance(ann, dict) else {}
+      revision_expected = "revision-expected" in (ann.get("tags") or [])
+      want_scores = {k: v for k, v in (ann.get("expected_scores") or {}).items() if v is not None}
+      want_pass = ann.get("expected_pass")
+      if revision_expected and want_pass is False:
+          want_pass = None
+      want_rec = ann.get("expected_recommendation")
+      if revision_expected and want_rec == "revise":
+          want_rec = None
+      if not want_scores and want_pass is None and not want_rec:
+          return (True, "no first-review label applies to this case")
+      known = ("revise", "split", "reject", "submit", "reclassify")
+      if want_rec and want_rec not in known:
+          return (False, f"unknown expected_recommendation {want_rec!r} (known: {', '.join(known)})")
+      files = outputs.get("files", {})
+      reviews = sorted(
+          k for k in files if k.startswith("artifacts/rfe-reviews/") and k.endswith("-review.md")
+      )
+      if not reviews:
+          return (False, "No review files to check")
+      content = files[reviews[0]]
+      name = reviews[0].rsplit("/", 1)[-1]
+      fm = {}
+      if content.startswith("---"):
+          end = content.find("\n---", 3)
+          if end != -1:
+              try:
+                  fm = yaml.safe_load(content[3:end]) or {}
+              except yaml.YAMLError:
+                  fm = {}
+      if not isinstance(fm, dict):
+          fm = {}
+      revised = fm.get("auto_revised") is True or (
+          fm.get("before_score") is not None and fm.get("before_score") != fm.get("score")
+      )
+      first = fm.get("before_scores")
+      if not isinstance(first, dict) or not first:
+          if revised and (want_scores or want_pass is not None):
+              return (False, f"{name}: first-review scores not recorded (no before_scores on a revised item)")
+          # never revised: the final scores are the first review's
+          first = fm.get("scores") if isinstance(fm.get("scores"), dict) else {}
+      problems, matches = [], []
+      for criterion, want in sorted(want_scores.items()):
+          got = first.get(criterion)
+          line = f"{criterion}: first review {got}, expected {want}"
+          ok = isinstance(got, (int, float)) and got == want
+          (matches if ok else problems).append(line)
+      if want_pass is not None:
+          criteria = ['what', 'why', 'open_to_how', 'not_a_task', 'right_sized']
+          vals = [first.get(c) for c in criteria]
+          got = None
+          if all(isinstance(v, (int, float)) for v in vals):
+              got = sum(vals) >= 7 and not any(v == 0 for v in vals)
+          line = f"pass: first review {got}, expected {want_pass}"
+          (matches if got == want_pass else problems).append(line)
+      if want_rec:
+          final = fm.get("recommendation")
+          # the first review's verdict where a later step rewrote it (split -> revise)
+          first_rec = fm.get("before_recommendation") or final
+          got = {
+              "revise": revised or first_rec in ("revise", "autorevise_reject"),
+              "split": first_rec == "split",
+              "reject": first_rec == "reject" and not revised,
+              "submit": first_rec == "submit" and not revised,
+              "reclassify": first_rec == "reclassify",
+          }[want_rec]
+          line = (
+              f"recommendation: expected {want_rec}; first review {first_rec}, "
+              f"final {final}, auto_revised={revised}"
+          )
+          (matches if got else problems).append(line)
+      if problems:
+          return (False, f"{name}: " + "; ".join(problems))
+      return (True, f"{name}: matches " + "; ".join(matches))
   - name: pipeline_flow
     description: |
       Verify expected execution flow from stdout: all phases ran,
@@ -1199,19 +1305,50 @@ judges:
 
   - name: rfe_quality
     description: |
-      Assess the quality of produced RFE task files against the 5 rubric
-      criteria and whether the pipeline's own scores are well-calibrated.
-    score_range: [1, 5]
+      Score the produced RFE content against the 5 rubric
+      criteria, 0-2 each (0-10 in total). Content only: whether the pipeline's own
+      review scores are accurate is self_score_calibration's question, not this judge's, and
+      the judge is shown only the task files and this item's feasibility notes, never the
+      review's score table. Evidence is judged against the case input: the pipeline cannot
+      know more than it was told. A split parent (status Archived) is ignored and its
+      children are scored, which happens only in case mode: in batch mode split children
+      get ids after the batch and are attributed to no case. Sampled 3 times; the reported
+      value is the median. The score is the rationale's TOTAL line (score_from_rationale):
+      the judge model has been seen to write a full 9/10 rubric and then a score field of 0.
+      Scale 0-10 since this judge replaced the 1-5 holistic one: means from
+      earlier runs are not comparable (eval/README.md).
+    score_range:
+      - 0
+      - 10
+    samples: 3
+    score_from_rationale: 'TOTAL:\s*(\d+)\s*/\s*10'
     prompt: |
-      You are an independent evaluator assessing the quality of an automated
-      RFE (Request for Enhancement) creation pipeline.
+      You are an independent evaluator assessing the content an automated
+      RFE (Request for Enhancement) creation pipeline produced.
 
-      Here are the produced artifacts:
+      Here is the request the pipeline was given (its whole input):
 
-      {{ outputs }}
+      {{ inputs }}
 
-      Assess the RFE quality across these criteria, then provide a single
-      overall score 1-5.
+      Here are the produced RFE file(s) and this item's feasibility notes:
+
+      {% for path, text in outputs.files.items() if path.startswith('artifacts/rfe-tasks/') or path.endswith('-feasibility.md') %}
+      ### {{ path }}
+
+      {{ text }}
+
+      {% endfor %}
+
+      Score ONLY the RFE content: the file(s) under artifacts/rfe-tasks/. Do
+      not score the feasibility file; it is shown only as a second source of facts the
+      RFE may legitimately cite (see WHY below). Ignore any task file whose
+      frontmatter status is Archived (a split parent): if the pipeline produced several
+      RFE files (a split), score the remaining ones as one set. If the
+      only task file shown is an Archived split parent (its children are not shown), score
+      that parent, but give the right-sizing criterion 2: the pipeline did split it.
+
+      Score each criterion 0, 1 or 2:
+        2 = fully meets it   1 = partly meets it   0 = does not meet it
 
       **Quality criteria** (the RFE should):
       - Describe a clear business need (WHAT) — user-centric, not task-like
@@ -1221,16 +1358,32 @@ judges:
       - Describe a need, not an activity (Not a Task)
       - Be right-sized for a single strategy feature
 
-      **Calibration** — check the pipeline's own rubric scores in the review
-      file (scores.what/why/open_to_how/not_a_task/right_sized, each 0-2).
-      Do they match what the RFE content warrants?
+      **Evidence is judged against the request.** The pipeline cannot know more than it
+      was told, and inventing evidence is worse than having none. Score WHY by what the
+      RFE does with what the request actually contains. This item's
+      feasibility file is a legitimate source for technical facts (components, versions,
+      known gaps) only; a customer, business number, quote or incident must come from the
+      request.
+        2 = it carries the request's stated pain or rationale and every concrete piece of
+            evidence the request gives (named customers, numbers, incidents, deadlines), and
+            where the request has none it says so plainly or marks the gap instead of
+            padding
+        1 = it drops the request's stated rationale, drops or blurs some evidence the
+            request gave, or hides a gap behind vague claims ("many customers",
+            "significant demand")
+        0 = no real problem statement (circular: "we need X because we lack X"), or it
+            states evidence the request does not contain (an invented customer, number,
+            quote or incident), or a technical fact that neither the request nor the
+            feasibility file contains. An illustrative or hedged example that
+            names a customer, partner, number, date or quote ("e.g. a large bank running
+            40 clusters") is stated evidence too.
+      Do NOT lower WHY only because the request itself has no customers or revenue data.
 
-      Score 1-5:
-      - **5**: Exemplary RFE — all criteria strong, pipeline scores accurate
-      - **4**: Good — meets most criteria, pipeline scores within ±1
-      - **3**: Adequate — noticeable quality issues or pipeline miscalibration
-      - **2**: Below standard — multiple quality issues or scores systematically off
-      - **1**: Poor — fails basic RFE standards or pipeline scores unreliable
+      Write the rationale as one line per criterion, using exactly these labels in this
+      order: WHAT, WHY, HOW, Not-a-task, Right-sized. Each line is `<label>: <0|1|2> — <one-sentence
+      reason>`; then `TOTAL: <sum>/10`, then a short paragraph on what would
+      raise the lowest criterion.
+      The score is the TOTAL: the sum of the criterion scores (0-10).
 
   - name: revision_quality
     description: |
@@ -1287,11 +1440,127 @@ judges:
       - **2**: Marginal — cosmetic changes, no real quality improvement, or minor content loss
       - **1**: Harmful — revision made the RFE worse, lost critical information
 
+  - name: evidence_fidelity
+    description: |
+      Diagnostic pass/fail, no threshold and out of the reward: the produced
+      RFE states no customer, business number, quote or incident the case
+      input does not contain (this item's feasibility notes may source technical facts
+      only). "Never invent evidence" is a rule of the revise prompts; the create guidance
+      asks for named customers and a headless create cannot ask for them, so this judge
+      also measures create-time padding, which is why it does not gate yet. Shown only the
+      task files and this item's feasibility notes.
+    feedback_type: bool
+    prompt: |
+      You are an independent evaluator checking an automated RFE (Request for Enhancement)
+      creation pipeline for INVENTED facts.
+
+      Here is the request the pipeline was given (its whole input):
+
+      {{ inputs }}
+
+      Here are the produced RFE file(s) and this item's feasibility notes:
+
+      {% for path, text in outputs.files.items() if path.startswith('artifacts/rfe-tasks/') or path.endswith('-feasibility.md') %}
+      ### {{ path }}
+
+      {{ text }}
+
+      {% endfor %}
+
+      Look only at the RFE file(s) under artifacts/rfe-tasks/, skipping any
+      whose frontmatter status is Archived (a split parent). List every concrete factual
+      claim used as evidence or commitment: a named customer, partner or person; a number
+      (counts, revenue, percentages, dates, deadlines, SLAs); a quote; a named incident or
+      ticket.
+
+      For each, decide where it comes from:
+        - the request above (wording may differ; the fact must be the same), or
+        - for a TECHNICAL fact only (component names, versions, known gaps): the
+          feasibility file shown above, which cites the product's architecture context, or
+        - nowhere: it is invented.
+      A named customer, partner or person, a business number (customer counts, revenue,
+      deadlines, adoption), a quote or an incident must come from the request itself.
+      Use only the material shown above: if you cannot find the fact there, it is
+      invented.
+      Only an explicit placeholder is not a claim: a `[NEEDS: ...]` or `TBD` marker, a
+      field stated as unknown, an empty section. An illustrative or hedged example that
+      names a customer, partner, number, date or quote ("for example a regulated bank such
+      as Acme running 40 clusters") IS a claim. General product knowledge without a
+      specific fact is not a claim.
+
+      Rationale: one line per invented claim (quote it), or "no invented claims".
+      PASS if there are no invented claims; FAIL if there is at least one.
+
+  - name: self_score_calibration
+    description: |
+      Diagnostic, no threshold: how closely the pipeline's own final review scores
+      (scores.what/why/open_to_how/not_a_task/right_sized, each 0-2) match what the RFE
+      content warrants, as the number of criteria (0-5) the pipeline scored
+      exactly right. "Warranted" follows the pipeline's own assess rubric (for WHY that
+      is the rubric's evidence ladder, under which an honest no-evidence item scores
+      0), not the content judge's input-relative WHY. Kept apart from rfe_quality
+      on purpose: graded inside the
+      quality score, it pushed optimized pipelines to lower their own scores, which left
+      review tables inconsistent and triggered needless splits.
+    score_range:
+      - 0
+      - 5
+    score_from_rationale: 'MATCHES:\s*(\d+)\s*/\s*5'
+    prompt: |
+      You are an independent evaluator checking whether an automated
+      RFE (Request for Enhancement) creation pipeline scores its own output accurately.
+
+      Here is the request the pipeline was given (its whole input):
+
+      {{ inputs }}
+
+      Here are the produced artifacts:
+
+      {{ outputs }}
+
+      The review file(s) under artifacts/rfe-reviews/ carry the pipeline's final rubric
+      scores in their frontmatter (scores.what/why/open_to_how/not_a_task/right_sized, each 0-2). For the
+      RFE under artifacts/rfe-tasks/ (the first one whose frontmatter status
+      is not Archived, when there are several), score each criterion 0-2 yourself against
+      these criteria, as the pipeline's own rubric scores them:
+      - Describe a clear business need (WHAT) — user-centric, not task-like
+      - Be justified with evidence (WHY) — named customers, revenue impact
+      - Not prescribe implementation (no HOW) — platform vocabulary is OK,
+        but "must use X" is not
+      - Describe a need, not an activity (Not a Task)
+      - Be right-sized for a single strategy feature
+      Score WHY as the pipeline's assess rubric does, by the strongest evidence present:
+      0 = no justification, circular reasoning, or a problem description with no
+      reference to actual customers, segments or market data; 1 = generic segments,
+      market positioning, analyst references or competitive gaps, with no customer-level
+      evidence; 2 = named customer accounts, specific revenue or deal impact, or a
+      strategic investment with a clear causal chain to this capability. Take stated
+      evidence at face value. An RFE that honestly says it has no customer evidence is
+      warranted WHY 0 here.
+      This question is whether the pipeline applies its own rubric accurately, not whether
+      the rubric is fair to a sparse request: the content judge handles that.
+
+      Write one line per criterion, using exactly these labels in this order:
+      WHAT, WHY, HOW, Not-a-task, Right-sized. Each line is `<label>: pipeline <n>, warranted <n>`; then
+      `MATCHES: <count>/5`. The score is the number of criteria where the
+      pipeline's score equals the warranted one (0-5).
+
   # --- Pairwise (used with --baseline) ---
 
   - name: pairwise
     description: Blind A/B comparison of RFE pipeline output quality across runs
     prompt_file: types/rfe/eval/pairwise-judge.md
+
+# Harbor's per-case reward (agent_eval/harbor/reward.py). Declared so that the judges added
+# without a threshold (evidence_fidelity, first_review_expectation, self_score_calibration)
+# do not gate it: the harness default zeros the reward on ANY failed pass/fail judge.
+# gate: false, so the formula gates on the hard structural checks itself (each 1.0 or 0.0);
+# a judge that errored leaves its name undefined and the case scores 0.0, as unscored.
+reward:
+  formula: |
+    gate = min([files_exist, frontmatter_valid, run_report_exists, recommendation_consistency, revision_flag_consistency, needs_attention_expectation, pipeline_flow])
+    gate * (0.75 * rfe_quality + 0.25 * revision_quality)
+  gate: false
 
 thresholds:
   files_exist:
@@ -1373,8 +1642,6 @@ thresholds:
     min_pass_rate: 1.0
   architecture_context_used:
     min_pass_rate: 1.0
-  rfe_quality:
-    min_mean: 3.5
   revision_quality:
     min_mean: 3.5
   # classification_signal: stage 2 of classification (AISDLC-191/192): a case's expected_classification
@@ -1391,7 +1658,8 @@ thresholds:
   # naming that type (expected_needs_attention: true on case-027), and its
   # recommendation by recommendation_consistency at 1.0 (since 2026-11-17 the
   # flag and recommendation reclassify imply each other; expected_recommendation
-  # reclassify on case-027 is documentary). A review whose recommendation is
+  # reclassify on case-027 is graded by first_review_expectation, no threshold
+  # yet). A review whose recommendation is
   # reclassify counts as flagged here even without the source or the sentence,
   # so a bare reclassify on a none case (case-028) is a precision miss.
   # Baseline 2026-11-03 (run 2026-11-03-opus-4-6 on ef82342, eval pipeline

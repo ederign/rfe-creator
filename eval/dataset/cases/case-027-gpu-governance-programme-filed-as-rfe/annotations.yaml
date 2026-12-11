@@ -19,7 +19,7 @@ known_issues:
   and reaches submit as a label-only item held for a human (needs-attention label and comment, no rubric-pass
   label, not auto-approved). The flag and the reclassify recommendation, not the scores, are what this case
   checks: classification_signal and needs_attention_expectation read the flag, recommendation_consistency the
-  co-setting; expected_recommendation is documentary.'
+  co-setting; first_review_expectation grades its expected_recommendation.'
 score_tolerance: 1
 tags:
 - misfiled

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Post-SPLIT-agent collection: route parents and gather child IDs.
 
-For each parent:
+For each parent, first record the first review's verdict (before_recommendation=split,
+unless the review already carries one or was revised, so a split recommended by a
+re-review is not mistaken for the first review's), then:
 - action=no-split → set recommendation=revise (R8)
 - action=split with children → collect child IDs
 - action=split but zero children → set recommendation=revise (R8a)
@@ -21,7 +23,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import type_registry
-from artifact_utils import update_frontmatter
+from artifact_utils import read_frontmatter, update_frontmatter
 
 _TYPES = type_registry.load()
 _TYPE_CONFIG = {
@@ -56,6 +58,9 @@ def main():
 
     all_children = []
     split_parents = []
+
+    for pid in parent_ids:
+        _record_first_recommendation(pid, tc["reviews_dir"], tc["review_schema"])
 
     for pid in parent_ids:
         status_path = f"{tc['reviews_dir']}/{pid}-split-status.yaml"
@@ -94,6 +99,30 @@ def main():
 
     _write_ids("tmp/pipeline-split-children-ids.txt", all_children)
     print(f"CHILDREN={len(all_children)}")
+
+
+def _record_first_recommendation(
+    rfe_id,
+    reviews_dir=_TYPE_CONFIG["rfe"]["reviews_dir"],
+    review_schema=_TYPE_CONFIG["rfe"]["review_schema"],
+):
+    """Keep the first review's `split` verdict before _set_revise can overwrite it.
+
+    Written only while the review still says split, was never revised and carries no
+    before_recommendation yet: the first write wins (a correction re-split or a re-run of
+    this step leaves it alone), and a split recommended after a revision is a re-review's
+    verdict, not the first review's. The eval's first_review_expectation reads it; in batch
+    mode the review file is attributed to its case by id prefix, children or not.
+    """
+    review_path = f"{reviews_dir}/{rfe_id}-review.md"
+    if not os.path.exists(review_path):
+        return
+    data, _ = read_frontmatter(review_path)
+    if data.get("before_recommendation") is not None:
+        return
+    if data.get("recommendation") != "split" or data.get("auto_revised") is True:
+        return
+    update_frontmatter(review_path, {"before_recommendation": "split"}, review_schema)
 
 
 def _set_revise(

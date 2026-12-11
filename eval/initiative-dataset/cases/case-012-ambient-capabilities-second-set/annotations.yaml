@@ -3,7 +3,7 @@ expected_alignment: not_assessed
 expected_classification: none
 expected_feasibility: null
 expected_pass: null
-expected_recommendation: revise
+expected_recommendation: null
 expected_scores:
   what: null
   why: null

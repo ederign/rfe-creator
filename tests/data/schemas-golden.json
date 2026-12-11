@@ -220,6 +220,18 @@
     "auto_revised_cycle": {
       "type": "int",
       "required": false
+    },
+    "before_recommendation": {
+      "type": "string",
+      "required": false,
+      "enum": [
+        "submit",
+        "revise",
+        "split",
+        "reject",
+        "autorevise_reject",
+        "reclassify"
+      ]
     }
   },
   "initiative-rhaistrat-task": {
@@ -432,6 +444,18 @@
     "auto_revised_cycle": {
       "type": "int",
       "required": false
+    },
+    "before_recommendation": {
+      "type": "string",
+      "required": false,
+      "enum": [
+        "submit",
+        "revise",
+        "split",
+        "reject",
+        "autorevise_reject",
+        "reclassify"
+      ]
     },
     "alignment": {
       "type": "string",
