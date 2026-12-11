@@ -12,6 +12,8 @@ import os
 import stat
 import subprocess
 
+import pytest
+
 REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
 SCRIPT = os.path.join(REPO_ROOT, "scripts", "fetch-architecture-context.sh")
 LATEST = "rhoai-3.4"
@@ -42,8 +44,8 @@ def _shim(fakebin, name, body):
     return path
 
 
-def _curl_shim(fakebin):
-    listing = '[{"name":"rhoai-3.3"},{"name":"%s"}]' % LATEST
+def _curl_shim(fakebin, names=("rhoai-3.3", LATEST)):
+    listing = "[" + ",".join('{"name":"%s"}' % name for name in names) + "]"
     _shim(fakebin, "curl", "printf '%s' '" + listing + "'\n")
 
 
@@ -355,6 +357,54 @@ class TestArchitectureContext:
         result = _run(wd, fakebin, TMPDIR=str(tmpdir))
         assert result.returncode == 1
         assert os.listdir(tmpdir) == []
+
+    @pytest.mark.parametrize(
+        "names, expected",
+        [
+            # A GA corpus outranks its EA siblings at the same version (#351).
+            (["rhoai-3.6", "rhoai-3.7", "rhoai-3.7-ea.1"], "rhoai-3.7"),
+            (["rhoai-3.7-ea.1", "rhoai-3.7", "rhoai-3.6"], "rhoai-3.7"),
+            (["rhoai-3.7-ea.1", "rhoai-3.7-ea.2"], "rhoai-3.7-ea.2"),
+            # An unshipped newer version is still the most recent corpus.
+            (["rhoai-3.7", "rhoai-3.8-ea.1"], "rhoai-3.8-ea.1"),
+            # Version components and EA numbers compare numerically.
+            (["rhoai-3.9", "rhoai-3.10"], "rhoai-3.10"),
+            (["rhoai-3.7-ea.2", "rhoai-3.7-ea.10"], "rhoai-3.7-ea.10"),
+            # Names of any other shape are ignored.
+            (["README.md", "rhoai-3.7", "rhoai-latest", "rhoai-3.9-rc1", "odh-9.9"], "rhoai-3.7"),
+        ],
+    )
+    def test_selects_the_most_recent_corpus(self, tmp_path, names, expected):
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = tmp_path / "fakebin"
+        fakebin.mkdir()
+        _curl_shim(fakebin, names)
+        _git_shim(
+            fakebin,
+            "".join(f'mkdir -p "$dest/architecture/{name}"\n' for name in names),
+        )
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 0, result.stderr
+        ctx = wd / CONTEXT
+        assert (ctx / "LATEST_VERSION").read_text().strip() == expected
+        assert os.listdir(ctx / "architecture") == [expected]
+
+    def test_a_listing_without_a_corpus_is_not_detected(self, tmp_path):
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = tmp_path / "fakebin"
+        fakebin.mkdir()
+        _curl_shim(fakebin, ["README.md", "rhoai-latest"])
+        _good_clone(fakebin)
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 1
+        assert "Could not detect latest architecture version" in result.stdout
+        assert not (wd / CONTEXT).exists()
 
     def test_skip_bootstrap_short_circuits(self, tmp_path):
         wd = tmp_path / "wd"
