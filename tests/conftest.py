@@ -217,20 +217,34 @@ def jira(jira_emu):
     if _global_approve not in _wf:
         seed_service.WORKFLOWS["RHAIRFE Workflow"] = _wf + [_global_approve]
 
-    # Patch the RHAISTRAT workflow for initiative tests (Initiatives live in RHAISTRAT since
-    # 2026-10-28): copy the seed's Default Workflow, add the approve transition the tests
-    # exercise, and wire the project to it.
-    _default_wf = seed_service.WORKFLOWS.get("Default Workflow", [])
-    _iwf = list(_default_wf)
-    if _global_approve not in _iwf:
-        _iwf.append(_global_approve)
-    seed_service.WORKFLOWS["RHAISTRAT Workflow"] = _iwf
+    # Pin the RHAISTRAT workflow for initiative tests (Initiatives live in RHAISTRAT since
+    # 2026-10-28) to the live Initiative workflow's statuses: New, Backlog, Refinement, To Do,
+    # In Progress, Review, Release Pending, Closed. There is no Approved status: the Initiative
+    # family is label-only (AISDLC-206) and declares no identity.jira.state_map.approved. The
+    # global Closed is the split's Phase 3 (state_map.close_superseded). Every live transition is
+    # global (offered from every status), so the seed is one global transition per status.
+    # Release Pending is a Done-category status live (id 10158): the selection JQL's
+    # `statusCategory != Done` excludes it and split_submit.py reads it as parent_closed.
+    if not any(s["name"] == "Release Pending" for s in seed_service.STATUSES):
+        seed_service.STATUSES = seed_service.STATUSES + [
+            {"name": "Release Pending", "category": "done"}
+        ]
+    seed_service.WORKFLOWS["RHAISTRAT Workflow"] = [
+        (None, "New", "New"),
+        (None, "Backlog", "Backlog"),
+        (None, "Refinement", "Refinement"),
+        (None, "To Do", "To Do"),
+        (None, "In Progress", "In Progress"),
+        (None, "Review", "Review"),
+        (None, "Release Pending", "Release Pending"),
+        (None, "Closed", "Closed"),
+    ]
     seed_service.PROJECT_WORKFLOWS["RHAISTRAT"] = "RHAISTRAT Workflow"
 
     # The test-fixture member of the initiative family (AISDLC-854,
     # tests/fixtures/type-members/initiative-hooli): one project holding Initiatives and their
-    # Outcomes, a workflow WITHOUT an Approved status (the approve transition is skipped, as
-    # RHAISTRAT's live workflow does) and the global Close the split's Phase 3 needs. Seeded by
+    # Outcomes, a workflow WITHOUT an Approved status (the family is label-only, like RHAISTRAT's
+    # live workflow above) and the global Close the split's Phase 3 needs. Seeded by
     # module patch like RHAIRFE/RHAISTRAT above, not imported: /api/admin/import creates a bare
     # Project (no ProjectWorkflow row, so no transitions) and a REST create needs the Project and
     # IssueType rows; the emulator's /api/admin/import/project-config route would do it over REST

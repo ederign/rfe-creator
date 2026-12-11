@@ -238,7 +238,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "approved": { "type": "string", "minLength": 1, "description": "Target status name for the approve policy (matched case-insensitively by jira_utils.transition_issue)." },
+            "approved": { "type": "string", "minLength": 1, "description": "Target status name for the approve policy (matched case-insensitively by jira_utils.transition_issue). Optional: a type that never approves omits it and is label-only — a passing item gets its labels, never a transition, and submit.py refuses --auto-approve for the type before any Jira call (the Initiative family, AISDLC-206)." },
             "close_superseded": { "$ref": "#/$defs/jira_transition", "description": "How a split parent is closed once its children exist. `transition` is the TARGET STATUS NAME matched case-insensitively; closure is skipped with a warning when the workflow has no such transition." },
             "close_duplicate": { "$ref": "#/$defs/jira_transition", "description": "RESERVED (PR #133)." },
             "ready": { "type": "string", "minLength": 1, "description": "RESERVED. Optional on-deck state a passing item is moved to (design section 3.4 workflow-states note)." }

@@ -608,9 +608,13 @@ class TestReplayIdempotency:
         assert r2.returncode == 0 or "No submittable" in r2.stderr
 
 
-class TestAutoApproveIntegration:
-    def test_passing_review_transitions_to_approved(self, art_dir, jira):
-        """--auto-approve + passing review → Jira status transitions to Approved."""
+class TestLabelOnlyApprovalIntegration:
+    """The Initiative family declares no ``identity.jira.state_map.approved`` (AISDLC-206): a
+    passing Initiative is recorded as labels, never transitioned, and
+    ``--auto-approve`` is refused with the parser error before any Jira call. The emulator's
+    RHAISTRAT workflow (tests/conftest.py) carries the live statuses, none of them Approved."""
+
+    def _seed(self, art_dir, jira, review):
         jira.create("RHAISTRAT-1234", "Test Initiative", "Original.", issue_type="Initiative")
         _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.")
         _write(
@@ -618,58 +622,78 @@ class TestAutoApproveIntegration:
             "---\ninitiative_id: RHAISTRAT-1234\ntitle: Test Initiative\n"
             "priority: Major\nstatus: Ready\n---\nRevised.",
         )
-        _write(
-            f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md",
-            _review("RHAISTRAT-1234", auto_revised="true"),
-        )
+        _write(f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md", review)
 
-        r = _run_submit(art_dir, jira.url, ["--auto-approve"])
-        assert r.returncode == 0, r.stderr
-        assert "Transitioned to Approved" in r.stdout
-
-        issue = jira.get("RHAISTRAT-1234")
-        assert issue["fields"]["status"]["name"] == "Approved"
-
-        comments = jira.request("GET", "/rest/api/3/issue/RHAISTRAT-1234/comment")
-        comment_bodies = []
-        for c in comments.get("comments", []):
-            body = c.get("body", {})
-            if isinstance(body, dict):
-                for node in body.get("content", []):
-                    for child in node.get("content", []):
-                        if child.get("type") == "text":
-                            comment_bodies.append(child["text"])
-        combined = " ".join(comment_bodies)
-        assert "automatically transitioned to Approved" in combined
-
-    def test_failing_review_no_transition(self, art_dir, jira):
-        """--auto-approve + failing review → no transition."""
+    def test_the_seeded_workflow_reaches_no_approved_status(self, jira):
         jira.create("RHAISTRAT-1234", "Test Initiative", "Original.", issue_type="Initiative")
-        _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.")
-        _write(
-            f"{art_dir}/initiatives/RHAISTRAT-1234.md",
-            "---\ninitiative_id: RHAISTRAT-1234\ntitle: Test Initiative\n"
-            "priority: Major\nstatus: Ready\n---\nRevised.",
-        )
-        _write(
-            f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md",
-            REJECT_REVIEW_FM.format(initiative_id="RHAISTRAT-1234"),
-        )
+        transitions = jira.request("GET", "/rest/api/3/issue/RHAISTRAT-1234/transitions")
+        targets = {t["to"]["name"] for t in transitions["transitions"]}
+        assert transitions["transitions"], "an imported RHAISTRAT issue has a workflow"
+        assert "Approved" not in targets
+        assert "Closed" in targets  # the split's Phase 3
+        # The one status fact the scripts read: Release Pending and Closed are Done live, so the
+        # selection JQL's `statusCategory != Done` excludes both and split_submit.py reads a
+        # parent in either as already closed.
+        categories = {
+            s["name"]: s["statusCategory"]["key"] for s in jira.request("GET", "/rest/api/2/status")
+        }
+        assert categories["Release Pending"] == "done"
+        assert categories["Closed"] == "done"
 
-        r = _run_submit(art_dir, jira.url, ["--auto-approve"])
-        assert r.returncode == 0, r.stderr
-        assert "Transitioned to Approved" not in r.stdout
+    def test_auto_approve_refused_before_any_jira_call(self, art_dir, jira):
+        self._seed(art_dir, jira, _review("RHAISTRAT-1234", auto_revised="true"))
+
+        # An unreachable server: the refusal precedes require_env() and every Jira call, so a
+        # request before it would be a connection error (exit 1), not the parser error.
+        r = _run_submit(art_dir, "http://127.0.0.1:9", ["--auto-approve"])
+        assert r.returncode == 2, r.stderr
+        assert (
+            f"--auto-approve: type '{MEMBER}' declares no identity.jira.state_map.approved"
+        ) in r.stderr
 
         issue = jira.get("RHAISTRAT-1234")
-        assert issue["fields"]["status"]["name"] != "Approved"
+        assert issue["fields"]["status"]["name"] == "New"
+        assert issue["fields"]["labels"] == []
+        assert jira.request("GET", "/rest/api/3/issue/RHAISTRAT-1234/comment")["total"] == 0
+        fm = _read_frontmatter(f"{art_dir}/initiatives/RHAISTRAT-1234.md")
+        assert fm["status"] == "Ready"
+
+    def test_passing_review_is_labelled_and_status_unchanged(self, art_dir, jira):
+        self._seed(art_dir, jira, _review("RHAISTRAT-1234", auto_revised="true"))
+
+        r = _run_submit(art_dir, jira.url)
+        assert r.returncode == 0, r.stderr
+        assert "Transitioned" not in r.stdout
+
+        issue = jira.get("RHAISTRAT-1234")
+        assert issue["fields"]["status"]["name"] == "New"
+        labels = issue["fields"]["labels"]
+        assert "initiative-autofix-rubric-pass" in labels
+        assert "initiative-feasibility-pass" in labels
+        assert "initiative-alignment-strong" in labels
+        comments = jira.request("GET", "/rest/api/3/issue/RHAISTRAT-1234/comment")["comments"]
+        assert not [c for c in comments if "automatically transitioned" in json.dumps(c["body"])]
+        fm = _read_frontmatter(f"{art_dir}/initiatives/RHAISTRAT-1234.md")
+        assert fm["status"] == "Submitted"
+
+    def test_failing_review_no_rubric_pass_status_unchanged(self, art_dir, jira):
+        self._seed(art_dir, jira, REJECT_REVIEW_FM.format(initiative_id="RHAISTRAT-1234"))
+
+        r = _run_submit(art_dir, jira.url)
+        assert r.returncode == 0, r.stderr
+        assert "Transitioned" not in r.stdout
+
+        issue = jira.get("RHAISTRAT-1234")
+        assert issue["fields"]["status"]["name"] == "New"
+        assert "initiative-autofix-rubric-pass" not in issue["fields"]["labels"]
 
     def test_reclassify_recommended_initiative_is_labelled_and_commented_not_approved(
         self, art_dir, jira
     ):
-        """--auto-approve + an unchanged Initiative whose review says reclassify (it reads as
-        an RFE): the Label-only path adds the needs-attention, feasibility-pass and alignment
-        labels, posts one comment with the filing advice under the Initiative prefix, approves
-        nothing and sets the task Submitted."""
+        """An unchanged Initiative whose review says reclassify (it reads as an RFE): the
+        Label-only path adds the needs-attention, feasibility-pass and alignment labels, posts
+        one comment with the filing advice under the Initiative prefix, leaves the status and
+        sets the task Submitted."""
         jira.create("RHAISTRAT-1234", "Test Initiative", "Original.", issue_type="Initiative")
         _write(f"{art_dir}/initiative-originals/RHAISTRAT-1234.md", "Original.")
         _write(
@@ -688,9 +712,9 @@ class TestAutoApproveIntegration:
         ).replace("recommendation: submit", "recommendation: reclassify")
         _write(f"{art_dir}/initiative-reviews/RHAISTRAT-1234-review.md", review)
 
-        r = _run_submit(art_dir, jira.url, ["--auto-approve"])
+        r = _run_submit(art_dir, jira.url)
         assert r.returncode == 0, r.stderr
-        assert "Transitioned to Approved" not in r.stdout
+        assert "Transitioned" not in r.stdout
         assert "reclassify recommended: left to a human" in r.stdout
 
         issue = jira.get("RHAISTRAT-1234")
@@ -699,7 +723,7 @@ class TestAutoApproveIntegration:
             "initiative-feasibility-pass",
             "initiative-alignment-strong",
         }
-        assert issue["fields"]["status"]["name"] != "Approved"
+        assert issue["fields"]["status"]["name"] == "New"
         comments = jira.request("GET", "/rest/api/3/issue/RHAISTRAT-1234/comment")["comments"]
         bodies = [json.dumps(c["body"]) for c in comments]
         assert len(bodies) == 1
