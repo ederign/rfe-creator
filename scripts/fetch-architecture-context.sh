@@ -55,7 +55,27 @@ remove_stale_stages "$CONTEXT_DIR"
 # keeps the content files without the metadata.
 [ -d "$CONTEXT_DIR" ] && find "$CONTEXT_DIR" -name .git -prune -exec rm -rf {} +
 
-LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "import sys,json; entries=json.load(sys.stdin); names=sorted(e['name'] for e in entries if e['name'].startswith('rhoai-')); print(names[-1] if names else '')")
+LATEST=$(curl -sL https://api.github.com/repos/opendatahub-io/architecture-context/contents/architecture | python3 -c "
+import json, re, sys
+entries = json.load(sys.stdin)
+pattern = re.compile(r'rhoai-([0-9]+(?:\.[0-9]+)*)(?:-([A-Za-z0-9._-]+))?$')
+def key(name):
+    match = pattern.fullmatch(name)
+    numbers = tuple(int(part) for part in match.group(1).split('.'))
+    suffix = match.group(2)
+    if suffix is None:
+        # A bare rhoai-X.Y directory (a GA corpus) outranks its own
+        # suffixed (-ea.N) early-access siblings at the same version.
+        return (numbers, 1, ())
+    suffix_key = tuple((1, int(part)) if part.isdigit() else (0, part)
+                       for part in re.split(r'([0-9]+)', suffix) if part)
+    return (numbers, 0, suffix_key)
+names = [entry['name'] for entry in entries
+         if isinstance(entry, dict) and isinstance(entry.get('name'), str)
+         and entry.get('type', 'dir') == 'dir'
+         and pattern.fullmatch(entry['name'])]
+print(max(names, key=key) if names else '')
+")
 
 if [ -z "$LATEST" ] || [ "$LATEST" = "null" ]; then
   echo "Could not detect latest architecture version"

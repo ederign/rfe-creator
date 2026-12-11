@@ -42,8 +42,9 @@ def _shim(fakebin, name, body):
     return path
 
 
-def _curl_shim(fakebin):
-    listing = '[{"name":"rhoai-3.3"},{"name":"%s"}]' % LATEST
+def _curl_shim(fakebin, listing=None):
+    if listing is None:
+        listing = '[{"name":"rhoai-3.3"},{"name":"%s"}]' % LATEST
     _shim(fakebin, "curl", "printf '%s' '" + listing + "'\n")
 
 
@@ -154,6 +155,76 @@ class TestArchitectureContext:
 
         assert result.returncode == 0, result.stderr
         assert list((wd / CONTEXT).rglob(".git")) == []
+
+    def test_ga_corpus_outranks_its_ea_sibling(self, tmp_path):
+        # rhoai-3.7 and rhoai-3.7-ea.1 both exist: the bare (GA) corpus must
+        # win over its early-access sibling at the same version.
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = _fakebin(tmp_path)
+        _curl_shim(
+            fakebin,
+            '[{"name":"rhoai-3.3"},{"name":"rhoai-3.7","type":"dir"}'
+            ',{"name":"rhoai-3.7-ea.1","type":"dir"}]',
+        )
+        _git_shim(
+            fakebin,
+            'mkdir -p "$dest/architecture/rhoai-3.7/" "$dest/architecture/rhoai-3.7-ea.1" "$dest/overlays"\n'
+            'echo "# platform" > "$dest/architecture/rhoai-3.7/PLATFORM.md"\n'
+            'echo "# old" > "$dest/architecture/rhoai-3.3/PLATFORM.md"\n',
+        )
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 0, result.stderr
+        ctx = wd / CONTEXT
+        assert (ctx / "LATEST_VERSION").read_text().strip() == "rhoai-3.7"
+        assert (ctx / "architecture" / "rhoai-3.7" / "PLATFORM.md").is_file()
+        assert not (ctx / "architecture" / "rhoai-3.7-ea.1").exists()
+
+    def test_a_newer_ea_corpus_outranks_an_older_ga(self, tmp_path):
+        # The corpus is used for planning: a higher-version early-access
+        # corpus beats an older GA corpus.
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = _fakebin(tmp_path)
+        _curl_shim(
+            fakebin,
+            '[{"name":"rhoai-3.7","type":"dir"}'
+            ',{"name":"rhoai-3.8-ea.1","type":"dir"}]',
+        )
+        _git_shim(
+            fakebin,
+            'mkdir -p "$dest/architecture/rhoai-3.8-ea.1" "$dest/overlays"\n'
+            'echo "# platform" > "$dest/architecture/rhoai-3.8-ea.1/PLATFORM.md"\n',
+        )
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 0, result.stderr
+        ctx = wd / CONTEXT
+        assert (ctx / "LATEST_VERSION").read_text().strip() == "rhoai-3.8-ea.1"
+
+    def test_non_directory_entries_never_shadow_a_corpus(self, tmp_path):
+        # A regular file named like a corpus must not be selected.
+        wd = tmp_path / "wd"
+        wd.mkdir()
+        fakebin = _fakebin(tmp_path)
+        _curl_shim(
+            fakebin,
+            '[{"name":"rhoai-3.7","type":"file"}'
+            ',{"name":"rhoai-3.7-ea.1","type":"dir"}]',
+        )
+        _git_shim(
+            fakebin,
+            'mkdir -p "$dest/architecture/rhoai-3.7-ea.1" "$dest/overlays"\n'
+            'echo "# platform" > "$dest/architecture/rhoai-3.7-ea.1/PLATFORM.md"\n',
+        )
+
+        result = _run(wd, fakebin)
+
+        assert result.returncode == 0, result.stderr
+        assert (wd / CONTEXT / "LATEST_VERSION").read_text().strip() == "rhoai-3.7-ea.1"
 
     def test_a_failed_clone_keeps_the_existing_tree(self, tmp_path):
         wd = tmp_path / "wd"
